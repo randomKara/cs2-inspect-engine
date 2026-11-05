@@ -71,6 +71,10 @@ uniform vec4 uRoughMetal;      // layout 2: roughness contrast and brightness, m
 uniform sampler2D tSelfIllum;  // csgo_weapon self-illumination mask (r)
 uniform float uSelfIllum;      // its brightness (0 = off)
 uniform float uAlphaTest;      // alpha-test reference (0 = off)
+uniform vec4 uLiquid;          // layout 3 (csgo_simple_liquid): level (0-1), part's bottom and top (y), brightness
+uniform vec3 uLiquidColor;     // its color, linear
+uniform float uLiquidHue;      // and its hue turn (radians)
+uniform vec4 uGlass;           // environment seen through the glass, its brightness, water line, liquid roughness
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
@@ -328,6 +332,29 @@ void main() {
   color *= mix(1.0, occlusion, 0.8);
   if (uSelfIllum > 0.0) color += albedo * texture(tSelfIllum, vUv).r * uSelfIllum;
 
+  // csgo_simple_liquid with F_OPAQUE_REFRACT, approximated: the glass (color alpha 0) shows the
+  // environment behind it, refracted, over the liquid that fills it up to the seed's level, with
+  // a bright water line; the printed solid parts (alpha 1) are lit as above.
+  if (uLayout == 3 && albedoTexel.a < 0.5) {
+    float h = (vPosition.y - uLiquid.y) / max(1e-6, uLiquid.z - uLiquid.y);
+    float inLiquid = texture(tTintMask, vUv).r * (1.0 - smoothstep(uLiquid.x - 0.004, uLiquid.x + 0.004, h));
+    vec3 behind = environment(toCamera * refract(-v, n, 1.0 / 1.04), 0.15) * uGlass.y;
+    vec3 liquid = rotateHue(uLiquidColor, uLiquidHue) * uLiquid.w;
+    // the liquid: its color lit by the environment through it, darker where the view grazes it
+    vec3 inside = liquid * (environment(toCamera * n, 1.0) * 0.6 + behind * 0.6) * mix(0.55, 1.0, nDotV);
+    // empty glass: what is behind it (the studio's walls, darker than its lights), tinted by the
+    // glass color the texture holds under its alpha
+    vec3 empty = albedo * environment(toCamera * refract(-v, n, 1.0 / 1.04), 0.6) * uGlass.x * 0.45;
+    vec3 glass = mix(empty, inside, inLiquid);
+    float line = uGlass.z * exp(-pow((h - uLiquid.x) / 0.012, 2.0)) * texture(tTintMask, vUv).r;
+    glass += liquid * line * 0.5;
+    vec3 f0g = vec3(0.04);
+    vec3 reflection = environment(toCamera * reflect(-v, n), 0.05) * envBrdf(f0g, 0.05, nDotV);
+    vec3 highlights = vec3(0.0);
+    for (int i = 0; i < 6; i++) highlights += uLight[i].rgb * sgSpecular(uLightAxis[i], uLight[i].a, n, v, 0.08, f0g);
+    color = glass * (1.0 - envBrdf(f0g, 0.05, nDotV).r) + reflection + highlights;
+  }
+
   if (uDebug == 1) color = albedo;
   else if (uDebug == 2) color = vec3(roughness);
   else if (uDebug == 3) color = vec3(metalness);
@@ -428,6 +455,11 @@ export class WeaponRenderer {
       setUniform(gl, uniforms.uGlitter, adjust?.glitter ?? [0, 1, 0, 0]);
       setUniform(gl, uniforms.uRoughMetal, adjust?.roughMetal ?? [1, 1, 0, 1]);
       setUniform(gl, uniforms.uStatTrak, part.statTrak ?? -1);
+      const liquid = part.liquid;
+      setUniform(gl, uniforms.uLiquid, liquid?.level ?? [0, 0, 1, 1]);
+      setUniform(gl, uniforms.uLiquidColor, liquid?.color ?? [0, 0, 0]);
+      setUniform(gl, uniforms.uLiquidHue, liquid?.hue ?? 0);
+      setUniform(gl, uniforms.uGlass, liquid?.glass ?? [0, 0, 0, 0]);
       setUniform(gl, uniforms.uZBias, part.zBias ?? 0);
       setUniform(gl, uniforms.uSelfIllum, part.selfIllum ?? 0);
       setUniform(gl, uniforms.uAlphaTest, part.alphaTest ?? 0);

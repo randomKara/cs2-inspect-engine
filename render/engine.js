@@ -25,6 +25,27 @@ function defaultQuality() {
   return small || lowMemory ? "low" : "high";
 }
 
+/**
+ * csgo_simple_liquid (the Butane Buddy charm), approximated: the liquid's level (a fraction of the
+ * part's height; the seed sets it) and color (g_vLiquidColor, hue turned by the seed), how bright
+ * it is and how much of the environment the glass lets through.
+ */
+function liquidValues(target, dynamic = {}, seed, bounds) {
+  const value = name => {
+    if (dynamic[name]) try { return evaluate(dynamic[name], { $KeychainSeed: seed / 100000 }); } catch { /* static value */ }
+    const v = target[name];
+    return Array.isArray(v) ? v[0] : v ?? 0;
+  };
+  const color = target.g_vLiquidColor ?? [0.5, 0.5, 0.5];
+  return {
+    level: [value("g_flLiquidLevelHeight"), bounds.min[1], bounds.max[1], value("g_flLiquidBrightness") || 1],
+    color: color.slice(0, 3).map(srgbToLinear),
+    hue: (value("g_flLiquidColorHueShift") * Math.PI) / 180,
+    glass: [value("g_flCubeRefractTransparency") || 0.8, value("g_flCubeRefractBrightness") || 1,
+      value("g_flWaterLineStrength"), value("g_flLiquidRoughness") || 0.1],
+  };
+}
+
 /** A StatTrak counter value (0 to 999999), or null for an item without StatTrak. */
 function statTrakValue(value) {
   if (value === undefined || value === null || value === "" || value === false) return null;
@@ -266,8 +287,9 @@ export class SkinEngine {
         part.zBias = first(target.g_flZBias);
         part.roughMetalSrgb = false;
         const shader = part.info.shader ?? "";
-        part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : 0;
+        part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3 : 0;
         part.adjustments = colorAdjustments(target, part.info.dynamic, seed);
+        if (part.layout === 3) part.liquid = liquidValues(target, part.info.dynamic, seed, part.primitive.bounds);
         part.pearlescentScale = part.adjustments.pearlescentScale;
         part.iridescence = part.adjustments.iridescence;
         return;

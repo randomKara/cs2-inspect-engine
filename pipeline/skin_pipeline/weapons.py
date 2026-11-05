@@ -41,8 +41,15 @@ def draw_calls(vpk, model):
     return [(count, material) for count, material, _ in model_info(vpk, model)[0]]
 
 
+# csgo_simple_liquid (the Butane Buddy charm) names its textures its own way: color (alpha: the
+# solid printed parts, else glass), normal, and the mask of where the liquid can be.
+LIQUID_TEXTURES = {"g_tColorA": "g_tColor", "g_tNormalA": "g_tNormal", "g_tLiquidMask": "g_tTintMask"}
+
+
 def _render_values(material):
     values = material.values()
+    if material.shader.startswith("csgo_simple_liquid"):
+        values = {LIQUID_TEXTURES.get(k, k): v for k, v in values.items()}
     return {k: v for k, v in values.items() if not k.startswith("g_t") or k in RENDER_TEXTURES}
 
 

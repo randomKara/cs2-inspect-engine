@@ -152,3 +152,12 @@ highlights with deep metallic colors, which the sharp rig keeps.
 | Pattern sRGB reads | from the per-style declarations of the shader reconstruction: linear for styles 1, 2, 4, 5 and `S_USE_ALL_MASKS`, sRGB for patina age |
 | Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
 | `g_flUvScale1` (vertex shader) vs `g_flWeaponLength1 / 36` (pixel shader) | checked against CS2 captures |
+
+## Liquid (csgo_simple_liquid)
+
+One item uses it: the Butane Buddy charm. The game's shader (refraction through a cube map,
+bubbles, a wobbling surface) is approximated in `render/weapon.js` (layout 3): the glass, where
+the color texture's alpha is 0, shows the environment behind it, tinted by the glass color; the
+liquid mask (`g_tLiquidMask`) fills it up to `g_flLiquidLevelHeight` of the part's height, in
+`g_vLiquidColor` turned by `g_flLiquidColorHueShift`, with a bright water line. Both values are
+dynamic: the seed sets the level (45-80 %) and the hue (0-320°), as in the game.
