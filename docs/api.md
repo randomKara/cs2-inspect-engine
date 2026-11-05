@@ -1,0 +1,124 @@
+# API
+
+Three ways to use the engine. All of them need an asset folder built by the pipeline.
+
+## 1. `<skin-viewer>` web component
+
+```html
+<script type="module" src="https://your-host/viewer/skin-viewer.js"></script>
+
+<skin-viewer assets="https://your-host/assets/"
+             weapon="weapon_ak47" paint="aq_oiled" seed="661" wear="0.15"></skin-viewer>
+
+<skin-viewer assets="https://your-host/assets/"
+             inspect="steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20…"></skin-viewer>
+```
+
+| Attribute | |
+|---|---|
+| `assets` | base URL of the asset folder (with a trailing `/`) |
+| `weapon` | weapon name, e.g. `weapon_ak47` (see `index.json`) |
+| `paint` | paint name, e.g. `aq_oiled`; empty for the vanilla weapon |
+| `seed` | paint seed, 0–1000 |
+| `wear` | float, 0–1 |
+| `variant` | `hd` or `legacy`; default: `legacy` for legacy paints when the weapon has it |
+| `inspect` | an inspect link carrying the item data; replaces weapon, paint, seed and wear |
+| `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones) |
+
+Changing `seed` or `wear` re-paints without loading anything. Attributes set together
+(in the same task) are applied together.
+
+| Event | `detail` |
+|---|---|
+| `skin-load` | `{ weapon, paint, seed, wear, ms }`: the item is on screen |
+| `skin-upgrade` | `{ weapon, paint }`: the full-resolution version replaced the first one |
+| `skin-error` | the `Error` |
+
+| Method / property | |
+|---|---|
+| `snapshot(type = "image/webp", quality = 0.92)` | `Promise<Blob>` of the current view |
+| `engine` | the underlying `SkinEngine` |
+
+The element is 16:9 by default; size it with CSS (`width`, `height`, `aspect-ratio`).
+Drag to turn, wheel or pinch to zoom.
+
+## 2. JavaScript: `SkinEngine`
+
+```js
+import { SkinEngine } from "https://your-host/render/engine.js";
+
+const engine = await SkinEngine.create(canvas, { assets: "https://your-host/assets/" });
+await engine.load({ weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15 });
+await engine.setItem({ seed: 662 });            // fast path
+engine.setView({ yaw: 30, pitch: 10, zoom: 1.2 });
+engine.render();
+```
+
+`create(canvas, options)` options: `assets`, `quality` (`auto` | `high` | `low`),
+`progressive` (default `true`), `onUpgrade(item)`, `sizeMode` (`uvScale` | `length`),
+`preserveDrawingBuffer`.
+
+| Member | |
+|---|---|
+| `load({ weapon, paint, seed, wear, variant })` | loads (cached) and draws an item |
+| `setItem({ seed, wear })` | re-paints the loaded item |
+| `setView({ yaw, pitch, zoom })` | view relative to the default side view (degrees) |
+| `resize(width, height, pixelRatio)` | resizes the drawing buffer and redraws |
+| `render()` | draws a frame |
+| `orbit` | `{ yaw, pitch, distance, target, fov }`, radians: change it, then `render()` |
+| `renderer.background` | clear color, premultiplied RGBA (transparent by default) |
+| `renderer.exposure`, `renderer.debug` | exposure; debug view 0 render, 1 albedo, 2 roughness, 3 metalness, 4 normals |
+| `item.parts[i].rolled` | the values drawn from the seed (pattern offset, rotation...) |
+
+Core functions can be used without rendering, in a browser or in Node:
+
+```js
+import { decodeInspectLink, encodeInspectLink, itemFromInspect } from "./core/inspect.js";
+import { runRecipe } from "./core/recipe.js";
+import { UniformRandomStream } from "./core/random.js";
+import { texCoordTransform } from "./core/transform.js";
+```
+
+`encodeInspectLink({ defindex, paintIndex, paintSeed, paintWear })` builds a link the game
+accepts (`csgo_econ_action_preview`); `decodeInspectLink` reads one, offline.
+
+## 3. HTTP service (`shot/`)
+
+```
+GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&seed=661&wear=0.15
+GET /v1/shot?inspect=<inspect link, URL-encoded>
+GET /v1/health
+```
+
+| Parameter | Default | |
+|---|---|---|
+| `weapon`, `paint`, `seed`, `wear`, `variant` | | as for the web component |
+| `inspect` | | instead of the four above |
+| `width`, `height` | 1280, 720 | at most `MAX_PIXELS` (3840×2160) |
+| `format` | `webp` | `webp`, `png` or `jpeg` |
+| `quality` | 0.92 | lossy formats |
+| `yaw`, `pitch` | 0 | degrees, relative to the side view |
+| `zoom` | 1 | > 1 is closer |
+| `background` | transparent | 6-digit hex color |
+
+Responses carry `X-Cache: hit | miss` and, for renders, `X-Render-Ms`. Errors are JSON
+`{ "error": "..." }` with status 400 (bad parameter), 404 (unknown item), 429 (rate
+limited: uncached renders per client IP and minute) or 500.
+
+The same server hosts `/viewer/`, `/render/`, `/core/`, `/examples/` and `/assets/` with
+open CORS, so a page anywhere can embed the viewer from it.
+
+| Environment | Default | |
+|---|---|---|
+| `PORT` | 8080 | |
+| `ASSETS_DIR` | `/assets` (image) | asset folder |
+| `CACHE_DIR` | `/cache` (image) | screenshot cache |
+| `PAGES` | 2 | parallel renders (one browser page each) |
+| `GPU` | `vulkan` | `vulkan` (NVIDIA through ANGLE) or `swiftshader` (CPU) |
+| `RATE_PER_MINUTE` | 30 | uncached renders per IP and minute |
+| `MAX_PIXELS` | 8294400 | |
+
+`shot/run.sh` starts the container with the host's NVIDIA GPU (device nodes and driver
+libraries bound in, no nvidia-container-toolkit needed) or with SwiftShader otherwise.
+Measured on a GTX 1060: about 1 s for the first shot (shaders and textures), then about
+50–80 ms per 1280×720 shot of an already loaded weapon, encoding included.

@@ -26,7 +26,7 @@
   window.renderShot = async params => {
     canvas.width = params.width;
     canvas.height = params.height;
-    engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", preserveDrawingBuffer: true });
+    engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", progressive: false, preserveDrawingBuffer: true });
     const item = params.inspect
       ? itemFromInspect(decodeInspectLink(params.inspect), await engine.fetchJson("index.json"))
       : params;

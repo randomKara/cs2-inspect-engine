@@ -1,0 +1,132 @@
+# Rendering
+
+This page describes how a painted weapon is produced, what is exact and what is approximate.
+
+## 1. From item to textures
+
+An item is a weapon, a paint, a seed (0–1000) and a wear value (the float, 0–1).
+
+### Paint recipe
+
+Each paint has a composite material (`weapons/paints/**/<paint>.vcompmat`). It defines
+**containers** of values and a list of **mutators**. The pipeline turns it into a JSON
+recipe (see [data-format.md](data-format.md#paint-recipe)); `core/recipe.js` runs it.
+
+| Container | Holds |
+|---|---|
+| `paint` | the paint's material (`.vmat`): style, colors, pattern texture, scales... |
+| `econ_instance` | the item: `g_nRandomSeed`, `g_flWearAmount`, and the pattern placement with its random bounds |
+| `grunge_wear` | wear and grunge placement with their random bounds |
+| `composite_inputs` | the weapon's composite inputs: masks, AO/cavity, base color, size (`g_flUvScale1`, `g_flWeaponLength1`) |
+| `target`, `target_instance` | the weapon's render material |
+| `exposed_params`, `override_vars` | per-paint overrides (newer paints) |
+
+The mutators, in order: roll the seed, initialise the final material from the weapon's,
+then **generate** two textures (`g_tColor` in color mode, `g_tMetalness` in roughness mode)
+by starting from the paint's values and copying keys from the other containers, and finally
+copy a few values to the final material (custom normal map, pearlescence...). Conditions
+(`if`) compare container values like the game does (`true` matches `"1"` and `"true"`).
+
+### Seed rolls
+
+The roll list is given by the composite material itself. For the legacy paints (and the
+current ones, which use the same list):
+
+```
+pattern offset (x, y), pattern rotation,
+wear scale, wear offset (x, y), wear rotation,
+grunge scale, grunge offset (x, y), grunge rotation
+```
+
+Each component is one call to Valve's `RandomFloat(min, max)` on a stream seeded with the
+paint seed (`core/random.js`). The bounds come from the loose variables of the containers.
+
+**A variable without bounds still consumes its draws** and keeps its value. This keeps
+the order of the following draws fixed for every paint, and matches the fade-percentage
+calculators the community has validated against the game. It is the one rule here not read
+from the files: if the golden shots ever disagree, this is the first thing to check.
+
+### Texture-coordinate transforms
+
+The shader does not use a plain matrix: every input is rounded to the hundredth, then the
+texture is rotated around the centre of the scaled square and offset
+(`core/transform.js`, a line-by-line port of the compiled expression). Pattern, wear,
+grunge and overlay use the same expression, each with its own scale, rotation and offset.
+
+The scale is multiplied by the weapon's size factor unless `g_bIgnoreWeaponSizeScale` is
+set. The compiled shader carries two variants of every transform: `g_flUvScale1`, and
+`g_flWeaponLength1 / 36`. The engine uses `g_flUvScale1` (option `sizeMode: "length"`
+selects the other). On the legacy AK-47 this matches ChainSkins' viewer to 1e-5, for the
+pattern, wear and grunge alike.
+
+> The weapon size also scales **wear and grunge**, not only the pattern. The first
+> prototype missed this.
+
+### Composite passes
+
+For each generated texture the engine:
+
+1. computes the static combo from the pass's `F_*` values (`S_PAINT_STYLE` = `F_PAINT_STYLE`,
+   and so on) and loads that combo's program (`assets/shaders/<id>.frag`);
+2. computes the uniforms (`core/shader-values.js`): colors through `SrgbGammaToLinear`, the
+   albedo "levels" constants, `1 - x` durabilities, transforms, flags from features;
+   anything else takes the shader's default, read from the shader by the pipeline;
+3. binds every texture the program samples, each with the sampler state the shader names
+   (`g_sTrilinearClamp`, `g_sTrilinearWrap`, or the pattern's sampler, whose address modes
+   come from `g_nPatternTextureHorizontalSampling` / `...VerticalSampling`);
+4. draws the UV square into an sRGB render target and builds its mipmaps.
+
+**sRGB reads.** The shader declares which textures are read with sRGB decoding:
+`g_tAmbientOcclusion`, `g_tColor`, `g_tGrunge`, `g_tOverlay`, the color ramps, and
+`g_tPattern` for the custom-texture styles (custom paint, patina, gunsmith); for the other
+styles the pattern is a mask, read linearly. Getting this wrong shifts colors and wear
+everywhere (the first prototype read the AO texture linearly).
+
+**Position maps.** The spray-paint styles project their pattern with a position map
+(`g_tPosition`, an HDR texture). The pipeline stores it as raw half floats (`.f16`,
+RGB16F); 8 bits are not enough (neighbouring texels differ by 0.0005).
+
+**Render targets.** Both passes render to sRGB targets, as in the game. The roughness pass
+output is converted to linear inside the shader, so the stored bytes are the raw values;
+the final shader re-encodes what it samples (`uRoughMetalSrgb`).
+
+**Repeating.** The textures are sampled with repeat addressing on the mesh: the legacy
+models have UVs outside [0, 1] (the AK-47 magazine reaches v = -4), and the game paints
+one square and repeats it.
+
+## 2. From textures to pixels
+
+`render/weapon.js` draws each primitive of the model:
+
+- albedo from the color pass, roughness (R) and metalness (G) from the roughness pass,
+  pearlescence (A) as a view-dependent hue shift (an approximation of the game's effect);
+- normal from the weapon's (or the paint's) normal map, in the game's hemi-octahedral
+  encoding, decoded as ValveResourceFormat does (checked to 0.003 on the AK-47);
+- ambient occlusion from the weapon's AO texture.
+
+Parts without a paint (sticker gaps, unpainted materials) use their own render material.
+
+### Lighting
+
+A studio rig of six spherical-Gaussian lights (key, fill, rim, top, floor, ambient) that
+follows the camera, with closed-form diffuse irradiance and GGX specular (M. Pettineo's
+"SG series"). Tone mapping is Khronos PBR Neutral, which keeps hues and saturation of the
+base colors, then sRGB encoding.
+
+This is **not** the game's lighting: the game renders the inspect view with its own scene,
+environment maps and post-processing. Colors of the painted texture are exact; their look
+under light is close but not identical. Calibrating the rig against reference shots from
+the game is the job of [golden/](../golden/README.md).
+
+## 3. Verified, approximate, open
+
+| | Status |
+|---|---|
+| Seed rolls, transforms (pattern, wear, grunge) | exact; tested (tests/core.test.js), matches ChainSkins' GPU uniforms |
+| Paint shaders | the game's own code, mechanically converted |
+| Paint logic (containers, mutators, conditions) | port of the composite material format; covers every mutator type found in the game's paint files |
+| sRGB reads, sampler states | from the shader declarations; pattern rule by style |
+| Normal decoding | checked against ValveResourceFormat |
+| Weapon render (lighting, pearlescence) | approximation |
+| Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
+| `g_flUvScale1` vs `g_flWeaponLength1 / 36` | `g_flUvScale1` confirmed on the legacy AK-47 only |

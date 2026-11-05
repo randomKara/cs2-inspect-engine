@@ -5,7 +5,7 @@
  *
  * HEX is a CEconItemPreviewDataBlock protobuf message framed as
  *   [key byte] [message] [4-byte checksum], every byte XORed with the key byte.
- * Decoding is offline: no request to Steam or to the game coordinator. Older links of the
+ * Decoding (and encoding) is offline: no request to Steam or to the game coordinator. Older links of the
  * form S…A…D… only reference an item and cannot be decoded without the game coordinator.
  */
 
@@ -112,6 +112,38 @@ export function decodeInspectLink(link) {
   const stored = new DataView(bytes.buffer, bytes.length - 4, 4).getUint32(0, false);
   if (checksum(bytes.subarray(0, bytes.length - 4), message.length) !== stored) throw new Error("inspect link checksum mismatch");
   return decodeMessage(message, ITEM_FIELDS);
+}
+
+function writeVarint(out, value) {
+  let v = BigInt(value);
+  do {
+    let b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v) b |= 0x80;
+    out.push(b);
+  } while (v);
+}
+
+const floatToBits = f => new DataView(Float32Array.of(f).buffer).getUint32(0, true);
+
+/**
+ * Builds an inspect link that carries an item: the inverse of decodeInspectLink.
+ * Stickers and keychains are not written. Fields are written in field-number order, as the
+ * game does, so encoding a decoded link gives the same link back.
+ */
+export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, paintWear = 0, rarity = 0, quality = 0 }) {
+  const message = [];
+  const field = (number, wire) => writeVarint(message, (number << 3) | wire);
+  for (const [number, value] of [[3, defindex], [4, paintIndex], [5, rarity], [6, quality]]) {
+    if (value) { field(number, 0); writeVarint(message, value); }
+  }
+  if (paintWear) { field(7, 0); writeVarint(message, floatToBits(paintWear)); }
+  if (paintSeed) { field(8, 0); writeVarint(message, paintSeed); }
+  const framed = Uint8Array.from([0, ...message]);
+  const sum = checksum(framed, message.length);
+  const bytes = [...framed, sum >>> 24, (sum >>> 16) & 0xff, (sum >>> 8) & 0xff, sum & 0xff];
+  const hex = bytes.map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return `steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20${hex}`;
 }
 
 /**

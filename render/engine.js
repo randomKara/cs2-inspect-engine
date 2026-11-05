@@ -30,6 +30,8 @@ export class SkinEngine {
    * @param {object} options
    *   assets:  base URL of the asset folder (ends with "/")
    *   quality: "high" (2048 composites) | "low" (1024 and small textures) | "auto"
+   *   progressive: show a "low" version first, then upgrade to the target quality (default true)
+   *   onUpgrade: called when the upgraded version is on screen
    *   sizeMode: "uvScale" | "length" (see core/shader-values.js)
    *   preserveDrawingBuffer: keep the frame for screenshots
    */
@@ -43,7 +45,10 @@ export class SkinEngine {
   constructor(canvas, options) {
     this.canvas = canvas;
     this.assets = options.assets ?? "assets/";
-    this.quality = options.quality && options.quality !== "auto" ? options.quality : defaultQuality();
+    this.targetQuality = options.quality && options.quality !== "auto" ? options.quality : defaultQuality();
+    this.quality = options.progressive === false ? this.targetQuality : "low";
+    this.onUpgrade = options.onUpgrade ?? null;
+    this.prepareToken = 0;
     this.sizeMode = options.sizeMode ?? "uvScale";
     this.gl = createContext(canvas, { preserveDrawingBuffer: !!options.preserveDrawingBuffer });
     this.renderer = new WeaponRenderer(this.gl);
@@ -128,7 +133,16 @@ export class SkinEngine {
     await this.prepare();
     if (first) this.frame();
     this.render();
+    if (this.quality !== this.targetQuality) this.upgrade();
     return this.item;
+  }
+
+  /** Switches to the target quality in the background once the first version is shown. */
+  async upgrade() {
+    this.quality = this.targetQuality;
+    await this.prepare();
+    this.render();
+    this.onUpgrade?.(this.item);
   }
 
   /** Changes seed and/or wear of the loaded item (fast path). */
@@ -142,6 +156,9 @@ export class SkinEngine {
 
   /** Runs the paint recipe of each part and the composite passes. */
   async prepare() {
+    // Only the latest call may write: an older one (e.g. a seed change while textures load) stops at its next step.
+    const token = ++this.prepareToken;
+    const current = () => token === this.prepareToken;
     const { paintData, parts, seed, wear } = this.item;
     const style = paintData?.style ?? 0;
     await Promise.all(parts.map(async part => {
@@ -151,6 +168,7 @@ export class SkinEngine {
           this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
           this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
         ]);
+        if (!current()) return;
         part.textures = {
           albedo: albedo ?? this.defaults.white, roughMetal: roughMetal ?? this.defaults.white,
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
@@ -170,6 +188,7 @@ export class SkinEngine {
         const loaded = await Promise.all(names.map(n => this.texture(pass.values[n], readsSrgb(n, style, this.shaderIndex.srgbTextures))));
         const byName = Object.fromEntries(names.map((n, i) => [n, loaded[i] ?? (n === "g_tNormal" ? this.defaults.normal : this.defaults.white)]));
         const uniforms = shaderUniforms(pass.values, this.shaderIndex.defaults, { sizeMode: this.sizeMode });
+        if (!current()) return;
         const size = Math.min(cap, pass.resolution || cap);
         const rt = this.compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
         this.compositor.draw(program, uniforms, n => byName[n], rt);
@@ -180,6 +199,7 @@ export class SkinEngine {
         this.texture(material.g_tNormal ?? target.g_tNormal, false),
         this.texture(target.g_tAmbientOcclusion, false),
       ]);
+      if (!current()) return;
       part.textures = {
         albedo: rendered.g_tColor ?? this.defaults.white,
         roughMetal: rendered.g_tMetalness ?? this.defaults.white,

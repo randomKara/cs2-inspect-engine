@@ -8,7 +8,9 @@
  * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear).
  * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom.
  *
- * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }), "skin-error" (detail: Error).
+ * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }) when an item is on screen,
+ * "skin-upgrade" when its full-resolution version replaces the first, lighter one,
+ * "skin-error" (detail: Error).
  * Methods: snapshot(type = "image/webp", quality = 0.92) -> Promise<Blob>.
  */
 
@@ -96,6 +98,7 @@ class SkinViewer extends HTMLElement {
         assets: this.getAttribute("assets") ?? "assets/",
         quality: this.getAttribute("quality") ?? "auto",
         preserveDrawingBuffer: true,
+        onUpgrade: item => this.dispatchEvent(new CustomEvent("skin-upgrade", { detail: { weapon: item.weapon, paint: item.paint } })),
       });
       this.resize();
     }

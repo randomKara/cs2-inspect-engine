@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeInspectLink, inspectPayload, itemFromInspect } from "../core/inspect.js";
+import { decodeInspectLink, encodeInspectLink, inspectPayload, itemFromInspect } from "../core/inspect.js";
 import { UniformRandomStream } from "../core/random.js";
 import { runRecipe } from "../core/recipe.js";
 import { shaderUniforms, srgbToLinear, staticCombo, staticComboId } from "../core/shader-values.js";
@@ -174,4 +174,15 @@ test("inspect link: offline decoding of a masked link", () => {
 test("inspect link: corrupted data is rejected", () => {
   assert.throws(() => decodeInspectLink("0018FB03202C280630033894DC9EF40340014DECA131"), /checksum/);
   assert.throws(() => decodeInspectLink("steam://rungame/730/1/+csgo_econ_action_preview S1A2D3"), /item data/);
+});
+
+test("inspect link: encoding is the inverse of decoding", () => {
+  const link = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%200018FB03202C280630033894DC9EF40340014DECA130";
+  const item = decodeInspectLink(link);
+  assert.equal(encodeInspectLink(item), link);
+  const ak = { defindex: 7, paintIndex: 44, paintSeed: 661, paintWear: 0.15 };
+  const back = decodeInspectLink(encodeInspectLink(ak));
+  assert.equal(back.defindex, 7);
+  assert.equal(back.paintSeed, 661);
+  assert.equal(back.paintWear, Math.fround(0.15));
 });
