@@ -9,6 +9,7 @@ exact and photos small.
 import hashlib
 import io
 import os
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import OpenEXR
@@ -43,15 +44,49 @@ def _resize(image, size):
     return image.resize((max(1, round(image.width * ratio)), max(1, round(image.height * ratio))), Image.LANCZOS)
 
 
+def write_texture(png, out_dir, max_size, small_size):
+    """Converts one decoded texture; returns its asset entry. Runs in worker processes."""
+    if png.endswith(".exr"):
+        return _write_float(png, out_dir)
+    image = Image.open(png).convert("RGBA")
+    digest = hashlib.sha1(image.tobytes()).hexdigest()[:16]
+    entry = {"width": image.width, "height": image.height, "files": {}}
+    for label, size in (("full", max_size), ("small", small_size)):
+        if label == "small" and max(image.size) <= small_size:
+            break
+        scaled = _resize(image, size)
+        name = f"textures/{digest}-{max(scaled.size)}.webp"
+        target = os.path.join(out_dir, name)
+        if not os.path.exists(target):
+            with open(target, "wb") as f:
+                f.write(_encode(scaled))
+        entry["files"][label] = name
+    return entry
+
+
+def _write_float(exr, out_dir):
+    """HDR maps become raw little-endian half floats (RGB): WebGL2 samples them as RGB16F."""
+    with OpenEXR.File(exr) as f:
+        pixels = f.channels()["RGBA"].pixels[..., :3]
+    step = max(1, max(pixels.shape[:2]) // FLOAT_MAX_SIZE)
+    pixels = np.ascontiguousarray(pixels[::step, ::step]).astype("<f2")
+    data = pixels.tobytes()
+    name = f"textures/{hashlib.sha1(data).hexdigest()[:16]}-{pixels.shape[1]}.f16"
+    with open(os.path.join(out_dir, name), "wb") as out:
+        out.write(data)
+    return {"width": pixels.shape[1], "height": pixels.shape[0], "format": "rgb16f", "files": {"full": name}}
+
+
 class TextureStore:
     """Converts textures once and remembers where each went (vtex path -> asset entry)."""
 
-    def __init__(self, vpk, work_dir, out_dir, max_size=2048, small_size=1024):
+    def __init__(self, vpk, work_dir, out_dir, max_size=2048, small_size=1024, workers=4):
         self.vpk = vpk
         self.work_dir = os.path.join(work_dir, "textures")
         self.out_dir = out_dir
         self.max_size = max_size
         self.small_size = small_size
+        self.workers = workers
         self.entries = {}
 
     def convert(self, vtex_paths, log=print):
@@ -60,49 +95,22 @@ class TextureStore:
         for i in range(0, len(missing), 100):
             vrf.extract(self.vpk, self.work_dir, [p + "_c" for p in missing[i:i + 100]])
         os.makedirs(os.path.join(self.out_dir, "textures"), exist_ok=True)
-        for n, path in enumerate(todo, 1):
-            png = self._png(path)
-            if not os.path.exists(png):
+        ready = []
+        for path in todo:
+            if os.path.exists(self._png(path)):
+                ready.append(path)
+            else:
                 log(f"  texture not decodable, skipped: {path}")
-                continue
-            self.entries[path] = self._write(png)
-            if n % 50 == 0:
-                log(f"  textures {n}/{len(todo)}")
+        with ProcessPoolExecutor(max_workers=self.workers) as pool:
+            jobs = [pool.submit(write_texture, self._png(p), self.out_dir, self.max_size, self.small_size) for p in ready]
+            for n, (path, job) in enumerate(zip(ready, jobs), 1):
+                self.entries[path] = job.result()
+                if n % 100 == 0:
+                    log(f"  textures {n}/{len(ready)}")
 
     def _png(self, vtex):
         base = os.path.join(self.work_dir, os.path.splitext(vtex)[0])
         return base + ".exr" if os.path.exists(base + ".exr") else base + ".png"
-
-    def _write(self, png):
-        if png.endswith(".exr"):
-            return self._write_float(png)
-        image = Image.open(png)
-        image = image.convert("RGBA")
-        digest = hashlib.sha1(image.tobytes()).hexdigest()[:16]
-        entry = {"width": image.width, "height": image.height, "files": {}}
-        for label, size in (("full", self.max_size), ("small", self.small_size)):
-            if label == "small" and max(image.size) <= self.small_size:
-                break
-            scaled = _resize(image, size)
-            name = f"textures/{digest}-{max(scaled.size)}.webp"
-            target = os.path.join(self.out_dir, name)
-            if not os.path.exists(target):
-                with open(target, "wb") as f:
-                    f.write(_encode(scaled))
-            entry["files"][label] = name
-        return entry
-
-    def _write_float(self, exr):
-        """HDR maps become raw little-endian half floats (RGB): WebGL2 samples them as RGB16F."""
-        with OpenEXR.File(exr) as f:
-            pixels = f.channels()["RGBA"].pixels[..., :3]
-        step = max(1, max(pixels.shape[:2]) // FLOAT_MAX_SIZE)
-        pixels = np.ascontiguousarray(pixels[::step, ::step]).astype("<f2")
-        data = pixels.tobytes()
-        name = f"textures/{hashlib.sha1(data).hexdigest()[:16]}-{pixels.shape[1]}.f16"
-        with open(os.path.join(self.out_dir, name), "wb") as out:
-            out.write(data)
-        return {"width": pixels.shape[1], "height": pixels.shape[0], "format": "rgb16f", "files": {"full": name}}
 
     def entry(self, vtex):
         return self.entries.get(vtex)

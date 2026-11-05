@@ -67,7 +67,7 @@ A paint or weapon the pipeline cannot read is skipped with a message; the build 
 |---|---|
 | shaders | ~30 s |
 | one weapon, 12 paints (70 textures) | ~80 s |
-| every weapon and paint (~2,800 textures) | about one hour |
+| every weapon and paint (~2,800 textures) | about two hours (extraction is the slow part) |
 
 ## Output size
 
