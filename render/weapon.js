@@ -45,6 +45,10 @@ uniform sampler2D tRoughMetal; // weapons: r roughness, g metalness, b iridescen
                                // characters (gloves): g metalness, b cloth
 uniform sampler2D tNormal;     // hemi-octahedral normal in rg (characters: roughness in b)
 uniform sampler2D tOcclusion;  // ambient occlusion in r
+uniform sampler2D tTintMask;   // csgo_weapon color adjustments mask (r)
+uniform bool uAdjust;          // F_ENABLE_ADJUSTMENTS
+uniform vec4 uAdjustments;     // hue shift (radians), saturation, contrast, brightness
+uniform vec3 uColorTint;       // g_vColorTint, linear
 uniform int uLayout;           // 0: csgo_weapon textures, 1: csgo_character textures
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
@@ -184,6 +188,21 @@ vec3 iridescent(vec3 f0, vec3 n, vec3 v, vec3 lightDir, float mask) {
   return clamp(mix(f0, tinted, uIridescence.x * mask), 0.0, 1.0);
 }
 
+// csgo_weapon's color adjustments (F_ENABLE_ADJUSTMENTS), as in the game's shader: contrast
+// and brightness, a hue rotation around the grey axis (weighted by saturation), saturation,
+// all masked by the tint mask.
+vec3 adjustColor(vec3 color, float mask) {
+  vec3 c = clamp(mix(vec3(0.5), color, uAdjustments.z) * uAdjustments.w, 0.0, 1.0);
+  float peak = max(c.r, max(c.g, c.b));
+  float saturation = peak == 0.0 ? 0.0 : (peak - min(c.r, min(c.g, c.b))) / peak;
+  vec3 k = vec3(0.57735);
+  float cs = cos(uAdjustments.x), sn = sin(uAdjustments.x);
+  vec3 rotated = c * cs + cross(k, c) * sn + k * dot(k, c) * (1.0 - cs);
+  vec3 hued = mix(vec3(dot(c, LUMA)), rotated, pow(saturation, 0.125));
+  vec3 adjusted = clamp(mix(vec3(dot(hued, LUMA)), hued, uAdjustments.y), 0.0, 1.0);
+  return mix(color, adjusted, mask);
+}
+
 // Pearlescence: a view-dependent hue shift (approximation of the game's effect).
 vec3 pearlescent(vec3 albedo, float amount, float nDotV) {
   if (amount == 0.0) return albedo;
@@ -194,7 +213,8 @@ vec3 pearlescent(vec3 albedo, float amount, float nDotV) {
 }
 
 void main() {
-  vec3 albedo = texture(tAlbedo, vUv).rgb;
+  vec3 albedo = texture(tAlbedo, vUv).rgb * uColorTint;
+  if (uAdjust) albedo = adjustColor(albedo, texture(tTintMask, vUv).r);
   vec4 rm = texture(tRoughMetal, vUv);
   if (uRoughMetalSrgb) rm.rgb = linearToSrgb(rm.rgb);
   vec3 encodedNormal = texture(tNormal, vUv).rgb;
@@ -317,12 +337,12 @@ export class WeaponRenderer {
     gl.uniform3fv(uniforms.uLightAxis.location, axes);
     gl.uniform4fv(uniforms.uLight.location, lights);
 
-    const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3 };
+    const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
 
     for (const part of parts) {
       const t = part.textures;
-      [t.albedo, t.roughMetal, t.normal, t.occlusion].forEach((tex, unit) => {
+      [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo].forEach((tex, unit) => {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.bindSampler(unit, part.sampler);
@@ -332,12 +352,16 @@ export class WeaponRenderer {
       setUniform(gl, uniforms.uOcclusionSrgb, part.occlusionSrgb ?? false);
       setUniform(gl, uniforms.uLayout, part.layout ?? 0);
       setUniform(gl, uniforms.uSheenScale, part.sheenScale ?? 0);
+      const adjust = part.adjustments;
+      setUniform(gl, uniforms.uAdjust, adjust?.enabled ?? false);
+      setUniform(gl, uniforms.uAdjustments, adjust ? [adjust.hue, adjust.saturation, adjust.contrast, adjust.brightness] : [0, 1, 1, 1]);
+      setUniform(gl, uniforms.uColorTint, adjust?.tint ?? [1, 1, 1]);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     }
     gl.bindVertexArray(null);
-    for (let unit = 0; unit < 4; unit++) gl.bindSampler(unit, null);
+    for (let unit = 0; unit < 5; unit++) gl.bindSampler(unit, null);
   }
 }

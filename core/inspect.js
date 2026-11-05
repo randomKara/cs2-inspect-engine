@@ -128,10 +128,11 @@ const floatToBits = f => new DataView(Float32Array.of(f).buffer).getUint32(0, tr
 
 /**
  * Builds an inspect link that carries an item: the inverse of decodeInspectLink.
- * Stickers and keychains are not written. Fields are written in field-number order, as the
- * game does, so encoding a decoded link gives the same link back.
+ * Keychains (charms) are written with their slot, id and pattern; stickers are not written.
+ * Fields are written in field-number order, as the game does, so encoding a decoded link
+ * gives the same link back.
  */
-export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, paintWear = 0, rarity = 0, quality = 0 }) {
+export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, paintWear = 0, rarity = 0, quality = 0, keychains = [] }) {
   const message = [];
   const field = (number, wire) => writeVarint(message, (number << 3) | wire);
   for (const [number, value] of [[3, defindex], [4, paintIndex], [5, rarity], [6, quality]]) {
@@ -139,6 +140,15 @@ export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, pai
   }
   if (paintWear) { field(7, 0); writeVarint(message, floatToBits(paintWear)); }
   if (paintSeed) { field(8, 0); writeVarint(message, paintSeed); }
+  for (const { slot = 0, stickerId, pattern = 0 } of keychains) {
+    const sub = [];
+    for (const [number, value] of [[1, slot], [2, stickerId], [10, pattern]]) {
+      if (value) { writeVarint(sub, number << 3); writeVarint(sub, value); }
+    }
+    field(20, 2);
+    writeVarint(message, sub.length);
+    message.push(...sub);
+  }
   const framed = Uint8Array.from([0, ...message]);
   const sum = checksum(framed, message.length);
   const bytes = [...framed, sum >>> 24, (sum >>> 16) & 0xff, (sum >>> 8) & 0xff, sum & 0xff];
@@ -146,11 +156,20 @@ export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, pai
   return `steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20${hex}`;
 }
 
+const CHARM_DEFINDEX = 1355;
+
 /**
- * Maps decoded item fields to engine names using assets/index.json.
+ * Maps decoded item fields to engine names using assets/index.json (weapons, gloves, charms).
  * @returns {{ weapon: string, paint: string|null, seed: number, wear: number }}
  */
 export function itemFromInspect(decoded, index) {
+  // A charm on its own: the item "keychain", the charm in its keychain slot, its pattern as seed.
+  const charm = decoded.defindex === CHARM_DEFINDEX && decoded.keychains?.[0];
+  if (charm) {
+    const name = Object.entries(index.weapons).find(([, w]) => w.charmId === charm.stickerId)?.[0];
+    if (!name) throw new Error(`unknown charm ${charm.stickerId}`);
+    return { weapon: name, paint: null, seed: charm.pattern ?? 0, wear: 0 };
+  }
   const weapon = Object.entries(index.weapons).find(([, w]) => w.defindex === decoded.defindex)?.[0];
   if (!weapon) throw new Error(`unknown weapon defindex ${decoded.defindex}`);
   const paint = Object.entries(index.paints).find(([, p]) => p.index === decoded.paintIndex)?.[0] ?? null;

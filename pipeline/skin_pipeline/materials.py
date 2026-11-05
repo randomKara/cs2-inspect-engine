@@ -49,7 +49,10 @@ def from_data(data):
         mat.attributes.setdefault(p["m_name"], round(p["m_flValue"], 6))
     used = data.get("m_renderAttributesUsed", [])
     for p in data.get("m_dynamicParams", []):
-        mat.dynamic[p["m_name"]] = expressions.decode(p["m_value"], used)
+        try:
+            mat.dynamic[p["m_name"]] = expressions.decode(p["m_value"], used)
+        except ValueError:
+            pass  # an expression the engine cannot evaluate (e.g. with branches): the static value stays
     mat.params.pop("MaterialLayerReferenceShaderId_1", None)
     return mat
 

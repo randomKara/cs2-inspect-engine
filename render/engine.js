@@ -10,7 +10,8 @@
  */
 
 import { runRecipe } from "../core/recipe.js";
-import { readsSrgb, shaderUniforms, staticCombo, staticComboId } from "../core/shader-values.js";
+import { readsSrgb, shaderUniforms, srgbToLinear, staticCombo, staticComboId } from "../core/shader-values.js";
+import { evaluate } from "../core/expression.js";
 import { Compositor } from "./composite.js";
 import { createContext, createHalfFloatTexture, createSampler, createTexture, solidTexture } from "./gl.js";
 import { uploadGlb } from "./glb.js";
@@ -22,6 +23,30 @@ function defaultQuality() {
   const small = typeof matchMedia === "function" && matchMedia("(max-width: 800px)").matches;
   const lowMemory = typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 4;
   return small || lowMemory ? "low" : "high";
+}
+
+/**
+ * The color adjustments of a csgo_weapon material (charms): F_ENABLE_ADJUSTMENTS (contrast,
+ * brightness, hue shift, saturation, masked by g_tTintMask) and the color tint. Parameters the
+ * material computes from the item's pattern ("dynamic", e.g. the hue of a charm) are evaluated
+ * with $KeychainSeed = pattern / 100000.
+ * @returns {{ enabled: boolean, hue: number, saturation: number, contrast: number, brightness: number, tint: number[] }}
+ */
+function colorAdjustments(target, dynamic = {}, seed = 0) {
+  const values = { ...target };
+  for (const [name, expression] of Object.entries(dynamic)) {
+    try { values[name] = evaluate(expression, { $KeychainSeed: seed / 100000 }); } catch { /* keep the static value */ }
+  }
+  const first = (v, d) => (Array.isArray(v) ? v[0] : v) ?? d;
+  const tint = Array.isArray(values.g_vColorTint) ? values.g_vColorTint.slice(0, 3).map(srgbToLinear) : [1, 1, 1];
+  return {
+    enabled: first(values.F_ENABLE_ADJUSTMENTS, 0) === 1,
+    hue: first(values.g_fHueShift, 0) * Math.PI / 180,
+    saturation: first(values.g_fSaturation, 1),
+    contrast: first(values.g_fContrast, 1),
+    brightness: first(values.g_fBrightness, 1),
+    tint,
+  };
 }
 
 export class SkinEngine {
@@ -167,17 +192,20 @@ export class SkinEngine {
     await Promise.all(parts.map(async part => {
       const target = part.info.target;
       if (part.info.role !== "paint" || !paintData) {
-        const [albedo, roughMetal, normal, occlusion] = await Promise.all([
+        const [albedo, roughMetal, normal, occlusion, tintMask] = await Promise.all([
           this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
           this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
+          this.texture(target.g_tTintMask, false),
         ]);
         if (!current()) return;
         part.textures = {
           albedo: albedo ?? this.defaults.white, roughMetal: roughMetal ?? this.defaults.white,
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
+          tintMask: tintMask ?? this.defaults.white,
         };
         part.roughMetalSrgb = false;
         part.layout = part.info.shader?.startsWith("csgo_character") ? 1 : 0;
+        part.adjustments = colorAdjustments(target, part.info.dynamic, seed);
         return;
       }
 
@@ -242,14 +270,25 @@ export class SkinEngine {
       max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
     }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
     const size = vec3.sub(bounds.max, bounds.min);
-    // Gloves are posed for a front view (the pipeline sets them fingers up, facing +z).
-    const [thin, mid] = this.item.weaponData.kind === "gloves" ? [2, 1] : [0, 1, 2].sort((a, b) => size[a] - size[b]);
-    const unit = i => [0, 1, 2].map(k => (k === i ? 1 : 0));
-    this.orbit.target = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
+    const unit = (i, sign = 1) => [0, 1, 2].map(k => (k === i ? sign : 0));
+    const centre = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
+    const [thin, mid] = [0, 1, 2].sort((a, b) => size[a] - size[b]);
+    const kind = this.item.weaponData.kind;
+    if (kind === "gloves") {
+      // posed by the pipeline for a front view: fingers up, facing +z
+      this.orbit.front = unit(2);
+      this.orbit.up = unit(1);
+    } else if (kind === "charm") {
+      // hanging, as in the game: charms are modelled hanging from their origin along -y, facing +x
+      this.orbit.front = unit(0);
+      this.orbit.up = unit(1);
+    } else {
+      this.orbit.front = unit(thin);
+      this.orbit.up = unit(mid);
+    }
+    this.orbit.target = centre;
     this.orbit.radius = vec3.length(size) / 2;
     this.orbit.size = size;
-    this.orbit.front = unit(thin);
-    this.orbit.up = unit(mid);
     this.orbit.yaw = 0;
     this.orbit.pitch = 0.08;
     this.fit();

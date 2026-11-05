@@ -2,6 +2,7 @@
 // Reference values were checked against the game's compiled expressions and against
 // ChainSkins' viewer (the uniforms it sends to the GPU for AK-47 | Case Hardened, seed 661).
 
+import { evaluate } from "../core/expression.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -207,4 +208,24 @@ test("recipe: inverted conditions (m_bPassWhenTrue = false)", () => {
   const { material } = runRecipe(recipe, { target: {}, attributes: {} }, { seed: 0, wear: 0 });
   assert.equal(material.F_IRIDESCENCE, 1);
   assert.equal(material.F_GLITTER, undefined);
+});
+
+test("material expressions: charm parameters from the pattern", () => {
+  const seed = { $KeychainSeed: 0.25 };
+  assert.equal(evaluate("lerp(0, 45, $KeychainSeed)", seed), 11.25);
+  assert.equal(evaluate("(0.5 + ($KeychainSeed * 3.5))", seed), 1.375);
+  assert.ok(Math.abs(evaluate("lerp(0.3, 1.2, abs(cos((($KeychainSeed * 2) * 3.14))))", seed) - 0.30072) < 1e-4);
+  assert.deepEqual(evaluate("float2(frac(($KeychainSeed * 7)), frac(($KeychainSeed * 13)))", seed), [0.75, 0.25]);
+  assert.equal(evaluate("lerp((-30), (-5), $KeychainSeed)", seed), -23.75);
+  assert.equal(evaluate("float2(0, $KeychainSeed).y", seed), 0.25);
+  assert.throws(() => evaluate("alert(1)", seed));
+});
+
+test("inspect links: charms round-trip and map to their model", () => {
+  const link = encodeInspectLink({ defindex: 1355, rarity: 3, quality: 4, keychains: [{ slot: 0, stickerId: 10, pattern: 54321 }] });
+  const decoded = decodeInspectLink(link);
+  assert.equal(decoded.keychains[0].stickerId, 10);
+  assert.equal(decoded.keychains[0].pattern, 54321);
+  const index = { weapons: { kc_missinglink_sam_catchup: { defindex: 1355, charmId: 10 } }, paints: {} };
+  assert.deepEqual(itemFromInspect(decoded, index), { weapon: "kc_missinglink_sam_catchup", paint: null, seed: 54321, wear: 0 });
 });
