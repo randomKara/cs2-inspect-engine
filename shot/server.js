@@ -46,6 +46,8 @@ const FORMATS = { webp: "image/webp", png: "image/png", jpeg: "image/jpeg", jpg:
 
 // -- rendering pages -------------------------------------------------------------------------
 
+const RENDERS_PER_PAGE = Number(process.env.RENDERS_PER_PAGE ?? 50);
+
 class PagePool {
   constructor(browser, size) {
     this.browser = browser;
@@ -78,16 +80,24 @@ class PagePool {
     const page = await this.acquire();
     try {
       const result = await page.evaluate(p => window.renderShot(p), params);
-      this.release(page);
+      // The engine keeps every texture it loads (right for a viewer, not for thousands of
+      // items): a page is replaced after RENDERS_PER_PAGE renders, which frees its GPU memory.
+      page.renders = (page.renders ?? 0) + 1;
+      if (page.renders >= RENDERS_PER_PAGE) this.retire(page);
+      else this.release(page);
       return result;
     } catch (e) {
       // A failed page may hold a broken GPU context: replace it rather than reuse it.
-      this.count--;
-      page.close().catch(() => {});
-      const next = this.waiting.shift();
-      if (next) this.acquire().then(next);
+      this.retire(page);
       throw e;
     }
+  }
+
+  retire(page) {
+    this.count--;
+    page.close().catch(() => {});
+    const next = this.waiting.shift();
+    if (next) this.acquire().then(next);
   }
 }
 
@@ -118,7 +128,7 @@ function shotParams(query) {
   const weapon = query.get("weapon");
   if (!weapon || !/^[a-z0-9_]+$/.test(weapon)) throw new RangeError("weapon (e.g. weapon_ak47) or inspect is required");
   const paint = query.get("paint") ?? "";
-  if (paint && !/^[a-z0-9_-]+$/.test(paint)) throw new RangeError("bad paint name");
+  if (paint && !/^[A-Za-z0-9_-]+$/.test(paint)) throw new RangeError("bad paint name");
   const variant = query.get("variant") ?? undefined;
   if (variant && variant !== "hd" && variant !== "legacy") throw new RangeError("variant must be hd or legacy");
   return { ...params, weapon, paint: paint || null, variant, seed: Math.round(num("seed", 0, 0, 100000)), wear: num("wear", 0, 0, 1) };
@@ -155,7 +165,11 @@ async function handleShot(req, res, query, pool) {
 
   if (!allow(req.socket.remoteAddress)) return send(res, 429, JSON.stringify({ error: "rate limited, retry later" }), "application/json", { "Retry-After": "10" });
   const started = Date.now();
-  const result = await pool.render(params);
+  // The GPU may be shared (and busy): a render whose context was lost is tried again once, on a new page.
+  const result = await pool.render(params).catch(e => {
+    if (/context lost|shader compilation failed\n\n/i.test(e.message)) return pool.render(params);
+    throw e;
+  });
   const image = Buffer.from(result.image, "base64");
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, image);
@@ -216,6 +230,9 @@ async function main() {
       const status = e instanceof RangeError ? 400 : /HTTP 404|unknown weapon/.test(e.message) ? 404 : 500;
       if (status === 500) console.error(e);
       send(res, status, JSON.stringify({ error: e.message }), "application/json");
+      // Chromium turned the GPU off after a crash: only a new browser gets it back. Exit and let
+      // the container's restart policy start a fresh one.
+      if (/WebGL2 is not available/.test(e.message)) setTimeout(() => process.exit(1), 100);
     }
   });
   server.listen(PORT, () => console.log(`skin-engine listening on :${PORT} (assets: ${ASSETS_DIR})`));

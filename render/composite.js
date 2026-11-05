@@ -8,7 +8,7 @@
  * shaders compute the same transforms with different weapon scales (core/shader-values.js).
  */
 
-import { compileProgram, createRenderTarget, createSampler, setUniform } from "./gl.js";
+import { compileProgram, createRenderTarget, createSampler, createTextureArray, setUniform } from "./gl.js";
 
 const VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec2 aUv;
@@ -52,7 +52,46 @@ void main() {
 }
 `;
 
-const VERTEX_SHADERS = { csgo_customweapon: VERTEX_SHADER, csgo_customglove: GLOVE_VERTEX_SHADER };
+// csgo_customglove, S_BACKWARDS_COMPATIBILITY = 1 (recent glove paints): a port of the game's
+// vertex shader, which computes the pattern, layer, damage and grime coordinates.
+const MODERN_GLOVE_VERTEX_SHADER = `#version 300 es
+layout(location = 0) in vec2 aUv;
+uniform vec2 g_vUvScale1, g_vUvOffset1, g_vUvScale2, g_vUvOffset2, g_vUvScale3, g_vUvOffset3, g_vUvScale4, g_vUvOffset4;
+uniform vec4 g_vDamageTexCoordXform0, g_vDamageTexCoordXform1, g_vGrimeTexCoordXform0, g_vGrimeTexCoordXform1;
+uniform vec4 g_vPatternTexCoordXform0, g_vPatternTexCoordXform1;
+uniform vec2 g_vPatternTexCoordScale;
+uniform int g_bFlipFixup;
+uniform float g_fPatternNormalDistortion;
+out vec4 input_0;
+out vec4 input_1;
+out vec4 input_2;
+out vec4 input_3;
+out vec4 input_4;
+out vec3 input_5;
+out vec4 input_6;
+
+vec2 xform(vec2 uv, vec4 row0, vec4 row1) {
+  return vec2(dot(uv, row0.xy) + row0.w, dot(uv, row1.xy) + row1.w);
+}
+
+void main() {
+  vec2 flipped = g_bFlipFixup != 0 ? vec2(-aUv.x, aUv.y) : aUv;
+  input_0 = vec4(aUv, aUv);
+  input_1 = vec4(xform(flipped, g_vPatternTexCoordXform0, g_vPatternTexCoordXform1), vec2(g_fPatternNormalDistortion) * g_vPatternTexCoordScale);
+  input_2 = vec4(aUv * g_vUvScale1 + g_vUvOffset1, aUv * g_vUvScale2 + g_vUvOffset2);
+  input_3 = vec4(aUv * g_vUvScale3 + g_vUvOffset3, aUv * g_vUvScale4 + g_vUvOffset4);
+  input_4 = vec4(xform(aUv, g_vDamageTexCoordXform0, g_vDamageTexCoordXform1), xform(aUv, g_vGrimeTexCoordXform0, g_vGrimeTexCoordXform1));
+  input_5 = vec3(0.0, 0.0, 1.0);
+  input_6 = vec4(1.0, 0.0, 0.0, 1.0);
+  gl_Position = vec4(aUv * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+/** The vertex shader of a composite program; glove combos with S_BACKWARDS_COMPATIBILITY = 1 (odd ids) differ. */
+function vertexShader(shader, comboId) {
+  if (shader !== "csgo_customglove") return VERTEX_SHADER;
+  return Number(comboId) % 2 ? MODERN_GLOVE_VERTEX_SHADER : GLOVE_VERTEX_SHADER;
+}
 
 /** RsTextureAddressMode_t, used by the pattern's "dynamic" sampler. */
 const ADDRESS_MODES = ["wrap", "mirror", "clamp", "border", "mirrorOnce"];
@@ -89,7 +128,7 @@ export class Compositor {
       const info = this.index.programs[comboId];
       if (!info) throw new Error(`static combo ${comboId} is not compiled in the game's shader`);
       const promise = this.fetchText(info.file).then(source => {
-        const vertex = VERTEX_SHADERS[this.index.shader] ?? VERTEX_SHADER;
+        const vertex = vertexShader(this.index.shader, comboId);
         const p = compileProgram(this.gl, vertex, source, `${this.index.shader} ${comboId}`);
         return { ...p, textures: info.textures };
       });
@@ -114,6 +153,13 @@ export class Compositor {
     return this.samplers.get(key);
   }
 
+  /** The texture array of a "layers" binding, built once per set of layer textures. */
+  layerArray(key, textures, srgb) {
+    if (!this.arrays) this.arrays = new Map();
+    if (!this.arrays.has(key)) this.arrays.set(key, createTextureArray(this.gl, textures, { srgb }));
+    return this.arrays.get(key);
+  }
+
   /** A reusable render target of a given size and purpose ("g_tColor", "g_tMetalness"). */
   target(name, size) {
     const key = `${name}:${size}`;
@@ -125,7 +171,7 @@ export class Compositor {
    * Draws one pass into its render target and builds its mipmaps.
    * @param {object} program  result of program()
    * @param {object} uniforms uniform name -> value (shaderUniforms output)
-   * @param {(name: string) => WebGLTexture} textureFor  GL texture of a g_t* slot
+   * @param {(binding: object) => WebGLTexture} textureFor  GL texture of a binding (program().textures)
    * @param {object} target   render target (target())
    */
   draw(program, uniforms, textureFor, target) {
@@ -138,7 +184,7 @@ export class Compositor {
     gl.useProgram(program.program);
 
     for (const [name, u] of Object.entries(program.uniforms)) {
-      if (u.type === gl.SAMPLER_2D) continue;
+      if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_2D_ARRAY) continue;
       const value = uniforms[name];
       if (value !== undefined && (typeof value !== "object" || Array.isArray(value))) setUniform(gl, u, value);
     }
@@ -146,7 +192,7 @@ export class Compositor {
       const u = program.uniforms[binding.uniform];
       if (!u) return;
       gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, textureFor(binding.texture));
+      gl.bindTexture(binding.layers ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, textureFor(binding));
       gl.bindSampler(unit, this.sampler(binding.sampler, uniforms));
       gl.uniform1i(u.location, unit);
     });

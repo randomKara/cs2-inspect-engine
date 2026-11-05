@@ -81,6 +81,9 @@ export function createTexture(gl, source, { srgb = false, width, height, mipmaps
   if (mipmaps) gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  tex.width = width ?? source.width;   // kept for building texture arrays (createTextureArray)
+  tex.height = height ?? source.height;
+  tex.srgb = srgb;
   return tex;
 }
 
@@ -137,4 +140,32 @@ export function createRenderTarget(gl, size, { srgb = true } = {}) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return { texture, framebuffer, size };
+}
+
+/**
+ * A mipmapped 2D texture array made of existing textures, one per layer, scaled to the largest
+ * (GPU blits). Used where a shader reads a numbered series of textures as one array.
+ */
+export function createTextureArray(gl, layers, { srgb = false } = {}) {
+  const width = Math.max(...layers.map(t => t.width || 1));
+  const height = Math.max(...layers.map(t => t.height || 1));
+  const array = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, array);
+  const levels = 1 + Math.floor(Math.log2(Math.max(width, height)));
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, width, height, layers.length);
+  const read = gl.createFramebuffer(), draw = gl.createFramebuffer();
+  layers.forEach((tex, layer) => {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+    gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, array, 0, layer);
+    gl.blitFramebuffer(0, 0, tex.width || 1, tex.height || 1, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+  });
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  gl.deleteFramebuffer(read);
+  gl.deleteFramebuffer(draw);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, array);
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  return array;
 }

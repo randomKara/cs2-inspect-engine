@@ -6,7 +6,13 @@ csgo_customweapon. The engine runs them as they are, after these mechanical rewr
   - the uniform block struct becomes plain uniforms (`_Globals_.g_vColor0` -> `g_vColor0`);
   - separate `texture2D` + `sampler` objects become `sampler2D` uniforms. A texture read
     with two different samplers gets one uniform per pair (`g_tPattern_with_g_sTrilinearWrap`; GLSL reserves "__");
-  - layout qualifiers WebGL2 rejects are dropped, and `saturate` is defined.
+  - layout qualifiers WebGL2 rejects are dropped, and `saturate` is defined;
+  - Vulkan-only constructs of the recent glove shader: extension directives go, sampler-less
+    calls (`textureSize(texture, lod)`) use the texture's sampler2D, `dFdxFine` becomes
+    `dFdx`, and two-dimensional arrays become flat ones;
+  - numbered texture series read with one sampler (`g_tSurface1` .. `g_tSurface4`) become one
+    `sampler2DArray` (`g_tSurface_layers`), so the shader fits the 16 texture units every
+    WebGL2 device has. Bindings with "layers" list the textures of each array layer.
 
 The metadata records, for each sampler2D uniform, which texture and which sampler state it
 stands for, so the renderer can bind the right texture with the right filtering and wrapping.
@@ -30,6 +36,43 @@ precision highp float;
 precision highp int;
 #define saturate(x) clamp(x, 0.0, 1.0)
 """
+
+
+def _flatten_2d_arrays(body):
+    """`int a[8][9];` -> `int a[72];` and `a[i][j]` -> `a[(i) * 9 + (j)]` (GLSL ES 3.00 has no arrays of arrays)."""
+    for type_, name, rows, cols in re.findall(r"\b(\w+) (\w+)\[(\d+)\]\[(\d+)\];", body):
+        body = body.replace(f"{type_} {name}[{rows}][{cols}];", f"{type_} {name}[{int(rows) * int(cols)}];")
+        body = re.sub(rf"\b{name}\[([^\[\]]+)\]\[([^\[\]]+)\]", rf"{name}[(\1) * {cols} + (\2)]", body)
+    return body
+
+
+def _texture_arrays(bindings, body, size=4):
+    """Groups g_tX1..g_tX4 (same sampler, read with texture or textureGrad) into one sampler2DArray."""
+    by_name = {b["uniform"]: b for b in bindings}
+    helpers = ""
+    for b in list(bindings):
+        m = re.fullmatch(r"(g_t\w*?)1", b["uniform"])
+        if not m:
+            continue
+        base = m.group(1)
+        members = [by_name.get(f"{base}{i}") for i in range(1, size + 1)]
+        if None in members or len({x["sampler"] for x in members}) != 1:
+            continue
+        names = [x["uniform"] for x in members]
+        if re.search(rf"\b(?:textureLod|textureSize|texelFetch)\(({'|'.join(names)})\b", body):
+            continue  # read another way: keep the separate textures
+        array = f"{base}_layers"
+        for i, name in enumerate(names):
+            layer = f"vec3(uv, {i}.0)"
+            helpers += (f"vec4 {name}_grad(vec2 uv, vec2 dx, vec2 dy) {{ return textureGrad({array}, {layer}, dx, dy); }}\n"
+                        f"vec4 {name}_tex(vec2 uv) {{ return texture({array}, {layer}); }}\n"
+                        f"vec4 {name}_tex(vec2 uv, float bias) {{ return texture({array}, {layer}, bias); }}\n")
+            body = re.sub(rf"\btextureGrad\({name},", f"{name}_grad(", body)
+            body = re.sub(rf"\btexture\({name},", f"{name}_tex(", body)
+        bindings = [x for x in bindings if x["uniform"] not in names]
+        bindings.append({"uniform": array, "texture": names[0], "sampler": b["sampler"],
+                         "layers": [x["texture"] for x in members]})
+    return bindings, body, helpers
 
 
 def convert(source):
@@ -62,10 +105,19 @@ def convert(source):
         bindings.append({"uniform": name, "texture": tex, "sampler": samp})
     lookup = {(b["texture"], b["sampler"]): b["uniform"] for b in bindings}
     body = _COMBINED.sub(lambda m: lookup[(m.group(1), m.group(2))], body)
+    first = {}
+    for b in bindings:
+        first.setdefault(b["texture"], b["uniform"])
+    body = re.sub(r"\b(textureSize|texelFetch)\((\w+),", lambda m: f"{m.group(1)}({first.get(m.group(2), m.group(2))},", body)
     body = _INPUT.sub("in ", body)
+    body = re.sub(r"^#extension GL_EXT_samplerless_texture_functions : require\n", "", body, flags=re.M)
+    body = re.sub(r"\bdF(dx|dy)Fine\b", r"dF\1", body)
+    body = _flatten_2d_arrays(body)
 
+    bindings, body, helpers = _texture_arrays(bindings, body)
     declarations = "".join(f"uniform {u['type']} {u['name']}{u['array']};\n" for u in uniforms)
-    declarations += "".join(f"uniform sampler2D {b['uniform']};\n" for b in bindings)
+    declarations += "".join(f"uniform {'highp sampler2DArray' if 'layers' in b else 'sampler2D'} {b['uniform']};\n" for b in bindings)
+    declarations += helpers
     note = f"// Static combos: {combos.group(1)}\n" if combos else ""
     glsl = _HEADER + note + declarations + body.lstrip("\n")
     meta = {"uniforms": uniforms, "textures": bindings, "unusedTextures": sorted(set(textures) - {t for t, _ in pairs})}

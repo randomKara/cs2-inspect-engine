@@ -58,7 +58,8 @@ def build_variants(vpk, weapon, glb_path, materials):
         raise ValueError(f"{weapon.name}: draw calls do not match the exported meshes")
     for prim, (_, _, mesh_index) in zip(prims, calls):
         prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
-    meshes.drop_stray_ammo(prims)
+    if weapon.kind == "weapon":
+        meshes.drop_stray_ammo(prims)
     pairs = list(zip(prims, calls))
     if weapon.kind == "gloves":
         pairs = _glove_parts(pairs, materials)

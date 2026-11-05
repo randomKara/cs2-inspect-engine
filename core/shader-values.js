@@ -8,6 +8,7 @@
  * pipeline from the shader itself (assets/shaders/index.json, "defaults").
  */
 
+import { matrixColorCorrect2, matrixColorTint2, multiply, toUniform } from "./color-matrix.js";
 import { texCoordTransform } from "./transform.js";
 
 /** sRGB gamma to linear, per channel (the shader's SrgbGammaToLinear). */
@@ -119,6 +120,7 @@ function centredTransform(degrees, scale, [ox, oy] = [0, 0]) {
  */
 function gloveUniforms(values, defaults) {
   const v = { ...defaults, ...values };
+  if (num(v.F_BACKWARDS_COMPATIBILITY)) return modernGloveUniforms(v);
   const out = { ...v };
   out.g_bPattern = num(v.F_PATTERN) ? 1 : 0;
   out.g_nOutputMode = num(v.F_OUTPUT_MODE);
@@ -140,6 +142,56 @@ function gloveUniforms(values, defaults) {
   rows("g_vPatternTexRotationXform", centredTransform(flip ? pattern : -pattern, 1));
   rows("g_vGrungeTexCoordXform", centredTransform(grunge, num(v.g_fGrungeTexCoordScale), vec(v.g_fGrungeTexCoordOffset, 2)));
   rows("g_vGrungeTexRotationXform", centredTransform(-grunge, 1));
+  return out;
+}
+
+/**
+ * csgo_customglove, combo S_BACKWARDS_COMPATIBILITY = 1: the recent glove paints (2025 on).
+ * Four material layers, each a surface and a substrate with damage, burnishing and grime,
+ * color-corrected by matrices; up to eight tint ids. Texture coordinates come from the vertex
+ * shader (render/composite.js), whose uniforms are computed here too.
+ */
+function modernGloveUniforms(v) {
+  const out = { ...v };
+  const average = name => (v[name]?.average ? v[name].average.slice(0, 3) : [0.5, 0.5, 0.5]);
+  // MatrixMultiply(MatrixColorTint2(tint, 1), MatrixColorCorrect2((contrast, saturation, brightness), average))
+  const adjust = (tint, correct, i, texture) => toUniform(multiply(
+    matrixColorTint2(vec(v[`${tint}${i}`] ?? [1, 1, 1], 3), 1),
+    matrixColorCorrect2(["Contrast", "Saturation", "Brightness"].map(k => num(v[`${correct}${k}${i}`] ?? 1)), average(`${texture}${i}`)),
+  ));
+  for (let i = 1; i <= 4; i++) {
+    out[`g_mSurfaceColorAdjust${i}`] = adjust("g_vSurfaceColorTint", "g_fSurfaceColor", i, "g_tSurface");
+    out[`g_mSubstrateColorAdjust${i}`] = adjust("g_vSubstrateColorTint", "g_fSubstrateColor", i, "g_tSubstrate");
+    out[`g_mDamageColorAdjust${i}`] = adjust("g_vDamageBevelColorTint", "g_fDamageBevelColor", i, "g_tSurface");
+    out[`g_mSurfaceBurnishingColorAdjust${i}`] = adjust("g_vBurnishingColorTint", "g_fBurnishingColor", i, "g_tSurface");
+    out[`g_mSubstrateBurnishingColorAdjust${i}`] = adjust("g_vBurnishingColorTint", "g_fBurnishingColor", i, "g_tSubstrate");
+    const height = Math.max(num(v[`g_fDamageHeightBlendSoftness${i}`]), 0.001);
+    out[`g_fDamageHeightBlendSoftness${i}`] = height;
+    out[`g_fDamageBevelBlendSoftness${i}`] = Math.max(num(v[`g_fDamageBevelBlendSoftness${i}`]) + height, 0.001);
+  }
+  for (let i = 1; i <= 8; i++) out[`g_vId${i}Color`] = vec(v[`g_vId${i}Color`] ?? [1, 1, 1, 1], 4).map((c, k) => (k < 3 ? srgbToLinear(c) : c));
+  out.g_bPattern = num(v.F_PATTERN) ? 1 : 0;
+  out.g_bPatternPaintLayer = num(v.F_PATTERN_PAINT);
+  out.g_bPatternPaintEmboss = num(v.F_PUFFY_PAINT);
+  out.g_nOutputMode = num(v.F_OUTPUT_MODE);
+  out.g_nPatternReplaceIndex = num(v.g_nPatternReplaceIndex ?? 1) - 1;
+  out.g_fWearProgress = Math.pow(Math.min(1, Math.max(0, num(v.g_fWearProgress))), num(v.g_fWearExponent ?? 1));
+
+  // vertex shader: pattern (about its centre), damage and grime (about 0.5), per-layer UV scale
+  const rows = (name, [r0, r1]) => { out[`${name}0`] = r0; out[`${name}1`] = r1; };
+  const about = (degrees, [sx, sy], [cx, cy], [ox, oy]) => {
+    const a = degrees * 3.1415927 / 180, c = Math.cos(a), s = Math.sin(a);
+    return [[c * sx, -s * sy, 0, cx + ox + s * cy - c * cx], [s * sx, c * sy, 0, cy + oy - (s * cx + c * cy)]];
+  };
+  rows("g_vPatternTexCoordXform", about(num(v.g_fPatternTexCoordRotation), vec(v.g_vPatternTexCoordScale ?? [1, 1], 2),
+    vec(v.g_vPatternTexCoordCenter ?? [0.5, 0.5], 2), vec(v.g_vPatternTexCoordOffset, 2)));
+  rows("g_vDamageTexCoordXform", about(num(v.g_fDamageTexCoordRotation), [1, 1], [0.5, 0.5], vec(v.g_vDamageTexCoordOffset, 2)));
+  rows("g_vGrimeTexCoordXform", about(num(v.g_fGrimeTexCoordRotation), [1, 1], [0.5, 0.5], vec(v.g_vGrimeTexCoordOffset, 2)));
+  out.g_fPatternNormalDistortion = num(v.g_fPatternNormalDistortion) * 0.1;
+  for (let i = 1; i <= 4; i++) {
+    out[`g_vUvScale${i}`] = vec(v[`g_vUvScale${i}`] ?? [4, 4], 2);
+    out[`g_vUvOffset${i}`] = vec(v[`g_vUvOffset${i}`], 2);
+  }
   return out;
 }
 
@@ -167,9 +219,13 @@ export function staticComboId(combo, combos) {
 /**
  * Textures the shader reads with sRGB decoding. The game declares this per texture; on
  * weapons the pattern is a color image for the custom-texture styles (6, 7, 8) and a mask
- * otherwise; on gloves (combo 0) it is a palette mask.
+ * otherwise; on gloves it is a palette mask in combo 0, a color image in combo 1.
  */
-export function readsSrgb(textureName, paintStyle, srgbTextures, shader = "csgo_customweapon") {
-  if (textureName === "g_tPattern") return shader === "csgo_customweapon" && paintStyle >= 6;
+export function readsSrgb(textureName, paintStyle, srgbTextures, shader = "csgo_customweapon", values = {}) {
+  if (textureName === "g_tPattern") {
+    // gloves: a color image in the recent combo (S_BACKWARDS_COMPATIBILITY = 1), a mask before
+    if (shader === "csgo_customglove") return num(values.F_BACKWARDS_COMPATIBILITY) === 1;
+    return paintStyle >= 6;
+  }
   return srgbTextures.includes(textureName);
 }

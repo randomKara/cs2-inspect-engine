@@ -13,7 +13,7 @@ set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 ASSETS_DIR="$(cd "${ASSETS_DIR:-./assets}" && pwd)"
 PORT="${PORT-8080}"
-BIND_ADDR="${BIND_ADDR:-0.0.0.0}"
+BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 args=(-d --name "${NAME:-skin-engine-shot}" -v "$ASSETS_DIR:/assets:ro" -e PAGES="${PAGES:-2}" -e RATE_PER_MINUTE="${RATE_PER_MINUTE:-30}")
 [[ -n "$PORT" ]] && args+=(-p "$BIND_ADDR:$PORT:8080")
 [[ -n "${NETWORK:-}" ]] && args+=(--network "$NETWORK")

@@ -238,14 +238,22 @@ export class SkinEngine {
       for (const pass of result.passes) {
         const combo = staticCombo(pass.values, shaders.combos);
         const program = await compositor.program(String(staticComboId(combo, shaders.combos)));
-        const names = program.textures.map(t => t.texture);
-        const loaded = await Promise.all(names.map(n => this.texture(pass.values[n], readsSrgb(n, style, shaders.srgbTextures, shaders.shader))));
-        const byName = Object.fromEntries(names.map((n, i) => [n, loaded[i] ?? (n === "g_tNormal" ? this.defaults.normal : this.defaults.white)]));
+        const srgbOf = n => readsSrgb(n, style, shaders.srgbTextures, shaders.shader, pass.values);
+        const fallback = n => (/Normal\d?$/.test(n) ? this.defaults.normal : this.defaults.white);
+        const load = async n => (await this.texture(pass.values[n], srgbOf(n))) ?? fallback(n);
+        // a "layers" binding (texture array) is built from its layers' textures
+        const bound = await Promise.all(program.textures.map(async b => {
+          if (!b.layers) return load(b.texture);
+          const layers = await Promise.all(b.layers.map(load));
+          const key = b.layers.map(n => pass.values[n]?.url ?? n).join("|") + (srgbOf(b.layers[0]) ? ":srgb" : "");
+          return compositor.layerArray(key, layers, srgbOf(b.layers[0]));
+        }));
+        const byBinding = new Map(program.textures.map((b, i) => [b, bound[i]]));
         const uniforms = shaderUniforms(pass.values, shaders.defaults, shaders.shader);
         if (!current()) return;
         const size = Math.min(cap, pass.resolution || cap);
         const rt = compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
-        compositor.draw(program, uniforms, n => byName[n], rt);
+        compositor.draw(program, uniforms, b => byBinding.get(b), rt);
         rendered[pass.target] = rt.texture;
       }
       const material = result.material;

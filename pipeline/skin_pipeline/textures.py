@@ -99,7 +99,18 @@ class TextureStore:
         self.workers = workers
         self.entries = {}
 
+    def _load_cache(self):
+        """Textures converted by earlier builds (same encoding), whose files still exist."""
+        path = os.path.join(self.work_dir, f"entries-{ENCODING_VERSION.decode()}-{self.max_size}-{self.small_size}.json")
+        cache = json.load(open(path)) if os.path.exists(path) else {}
+        for vtex, entry in cache.items():
+            files = entry["files"].values()
+            if vtex not in self.entries and all(os.path.exists(os.path.join(self.out_dir, f)) for f in files):
+                self.entries[vtex] = entry
+        return path
+
     def convert(self, vtex_paths, log=print):
+        cache_path = self._load_cache()
         todo = sorted({p for p in vtex_paths if p not in self.entries})
         missing = [p for p in todo if not os.path.exists(self._png(p))]
         for i in range(0, len(missing), 100):
@@ -117,6 +128,9 @@ class TextureStore:
                 self.entries[path] = job.result()
                 if n % 100 == 0:
                     log(f"  textures {n}/{len(ready)}")
+        os.makedirs(self.work_dir, exist_ok=True)
+        with open(cache_path, "w") as f:
+            json.dump({k: {kk: vv for kk, vv in v.items() if kk != "average"} for k, v in self.entries.items()}, f)
 
     def averages(self, vtex_paths, batch=200):
         """The average color the game stores in each texture (its "reflectivity"), cached in the work dir.

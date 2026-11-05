@@ -72,7 +72,8 @@ _AMMO_BONE = re.compile(r"^(shell|bullet|round|ammo|cartridge)\d*$", re.I)
 
 
 def drop_stray_ammo(primitives, margin=0.04):
-    """Removes spare ammunition parked away from the weapon in the rest pose (the XM1014's shells).
+    """Removes spare ammunition parked away from the weapon in the rest pose (the XM1014's shells,
+    the R8's speed loader).
 
     The export has no skeleton, so animated pieces sit where their bones rest. A piece is the
     triangles of one dominant bone. It is dropped when its bone is named like ammunition
@@ -88,6 +89,13 @@ def drop_stray_ammo(primitives, margin=0.04):
     lo, hi = body_pos.min(axis=0), body_pos.max(axis=0)
     pad = (hi - lo).max() * margin
     lo, hi = lo - pad, hi + pad
+    # the weapon's large pieces: bones with at least 10 % of all its triangles
+    all_bones = np.concatenate([p["bones"][p["indices"].reshape(-1, 3)[:, 0]] for p in skinned])
+    counts = np.bincount(all_bones)
+    large = set(np.nonzero(counts >= 0.1 * len(all_bones))[0].tolist())
+    core = np.concatenate([p["positions"][p["indices"].reshape(-1, 3)[np.isin(p["bones"][p["indices"].reshape(-1, 3)[:, 0]], list(large))].reshape(-1)]
+                           for p in skinned])
+    core_lo, core_hi = core.min(axis=0) - pad, core.max(axis=0) + pad
     for p in skinned:
         tri = p["indices"].reshape(-1, 3)
         tri_bone = p["bones"][tri[:, 0]]
@@ -99,6 +107,15 @@ def drop_stray_ammo(primitives, margin=0.04):
             centre = p["positions"][tri[tri_bone == bone].reshape(-1)].mean(axis=0)
             if np.any(centre < lo) or np.any(centre > hi):
                 keep &= tri_bone != bone
+        # Small pieces floating apart from the large ones, whatever their bone (the R8's parked
+        # speed loader): their box does not touch the box of the weapon's large pieces.
+        for bone in np.unique(tri_bone):
+            mine = tri_bone == bone
+            if bone in large:
+                continue
+            pos = p["positions"][tri[mine].reshape(-1)]
+            if np.any(pos.min(axis=0) > core_hi) or np.any(pos.max(axis=0) < core_lo):
+                keep &= ~mine
         p["indices"] = tri[keep].reshape(-1)
     return primitives
 

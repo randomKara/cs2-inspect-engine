@@ -47,6 +47,9 @@
     engine.renderer.debug = params.debug ?? 0;
     engine.setView(params);
     engine.render();
+    // A context lost during the render leaves a blank canvas: fail (the service retries on a new
+    // page) rather than return, and cache, an empty image.
+    if (engine.gl.isContextLost() || engine.gl.getError() === engine.gl.CONTEXT_LOST_WEBGL) throw new Error("WebGL context lost");
     const blob = await new Promise(resolve => canvas.toBlob(resolve, params.type, params.quality));
     return { image: await toBase64(blob), item: { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear } };
   };

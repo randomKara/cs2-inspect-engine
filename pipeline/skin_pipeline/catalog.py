@@ -1,5 +1,7 @@
 """Weapons, paint kits and which paint exists on which weapon, read from items_game.txt."""
 
+import json
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -119,8 +121,10 @@ class Catalog:
                 continue
             item = self._resolved(entry)
             paint = item.get("paint_data", {}).get("PaintableMaterial0")
-            if not paint or "model_player" not in item:
+            paintable = item.get("capabilities", {}).get("paintable") == "1"
+            if (not paint and not paintable) or "model_player" not in item:
                 continue
+            paint = paint or {}  # e.g. the Zeus x27: paintable, no paint_data (default scale and length)
             image = item.get("inventory_image_data", {})
             weapons[entry["name"]] = Weapon(
                 defindex=int(defindex),
@@ -187,6 +191,14 @@ class Catalog:
                 glove = next((g for prefix, g in _GLOVE_PREFIXES if kit.name.startswith(prefix)), None)
                 if glove:
                     pairs.add((kit.name, glove))
+        # finishes the market knows (knives are absent from items_game.txt): pipeline/data/market_pairs.json
+        market = os.path.join(os.path.dirname(__file__), "..", "data", "market_pairs.json")
+        if os.path.exists(market):
+            weapon_by_def = {w.defindex: w.name for w in self.weapons.values() if w.kind != "charm"}
+            kit_by_index = {k.index: k.name for k in self.paint_kits.values()}
+            for defindex, index in json.load(open(market))["pairs"]:
+                if defindex in weapon_by_def and index in kit_by_index:
+                    pairs.add((kit_by_index[index], weapon_by_def[defindex]))
         for paint, weapon in sorted(pairs):
             if paint in self.paint_kits and weapon in self.weapons:
                 self.paint_kits[paint].weapons.append(weapon)

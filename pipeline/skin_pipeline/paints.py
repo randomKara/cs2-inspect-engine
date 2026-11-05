@@ -162,8 +162,11 @@ class PaintReader:
     def specific_materials(self, vcompmat):
         """The .vmat files a composite material reads (to load them in one batch)."""
         containers, _, _ = self._merged(vcompmat)
-        return [c["m_strSpecificContainerMaterial"] for c in containers.values()
-                if c["m_nCompositeMaterialInputContainerSourceType"] == "CONTAINER_SOURCE_TYPE_SPECIFIC_MATERIAL"]
+        out = [c["m_strSpecificContainerMaterial"] for c in containers.values()
+               if c["m_nCompositeMaterialInputContainerSourceType"] == "CONTAINER_SOURCE_TYPE_SPECIFIC_MATERIAL"]
+        out += [v["m_strResourceMaterial"] for c in containers.values() for v in c.get("m_vecLooseVariables", [])
+                if v.get("m_nVariableType") == "LOOSE_VARIABLE_TYPE_RESOURCE_MATERIAL"]
+        return out
 
     def recipe(self, vcompmat):
         containers, mutators, filters = self._merged(vcompmat)
@@ -182,9 +185,19 @@ class PaintReader:
                 entry = {"kind": "values", "material": vmat, "values": self.material(vmat).values()}
             elif source == "CONTAINER_SOURCE_TYPE_LOOSE_VARIABLES":
                 variables = c.get("m_vecLooseVariables", [])
-                entry = {"kind": "values",
-                         "values": {v["m_strName"]: _loose_value(v) for v in variables},
+                # A material variable brings all the values of that material (recent paints:
+                # the paint's own .vmat is a variable of the "paint" container).
+                materials = [v["m_strResourceMaterial"] for v in variables
+                             if v.get("m_nVariableType") == "LOOSE_VARIABLE_TYPE_RESOURCE_MATERIAL"]
+                values = {}
+                for vmat in materials:
+                    values.update(self.material(vmat).values())
+                values.update({v["m_strName"]: _loose_value(v) for v in variables
+                               if v.get("m_nVariableType") != "LOOSE_VARIABLE_TYPE_RESOURCE_MATERIAL"})
+                entry = {"kind": "values", "values": values,
                          "bounds": {v["m_strName"]: b for v in variables if (b := _loose_bounds(v))}}
+                if materials:
+                    entry["material"] = materials[0]
             else:
                 raise ValueError(f"{vcompmat}: unsupported container source {source}")
             out[alias] = entry

@@ -61,25 +61,31 @@ class Build:
     # -- paints -----------------------------------------------------------------------------
 
     def paint_files(self):
-        """paint name -> .vcompmat resource path."""
+        """paint name (lower case: items_game.txt and file names differ in case) -> .vcompmat resource path."""
         out = {}
         found = glob.glob(os.path.join(self.raw, "weapons/paints/**/*.vcompmat"), recursive=True)
-        found += glob.glob(os.path.join(self.raw, "gloves/paints/*.vcompmat"))
+        found += glob.glob(os.path.join(self.raw, "gloves/paints/**/*.vcompmat"), recursive=True)
         for path in found:
             name = os.path.basename(path)[:-len(".vcompmat")]
             if not name.startswith("_"):
-                out[name] = os.path.relpath(path, self.raw)
+                out[name.lower()] = os.path.relpath(path, self.raw)
         return out
+
+    def _composite_shader(self, recipe):
+        """The composite shader of a paint: the shader of the material its first pass starts from."""
+        first = next(m for m in recipe["mutators"] if m["op"] == "generate")
+        material = recipe["containers"][first["from"]].get("material")
+        return self.materials[material].shader.removesuffix(".vfx") if material else "csgo_customweapon"
 
     def build_paints(self, catalog, names):
         reader = PaintReader(self.raw, lambda p: self.materials[p])
         files = self.paint_files()
-        kits = [catalog.paint_kits[n] for n in names if n in files]
-        self.load_materials([m for k in kits for m in reader.specific_materials(files[k.name])], strict=False)
+        kits = [catalog.paint_kits[n] for n in names if n.lower() in files]
+        self.load_materials([m for k in kits for m in reader.specific_materials(files[k.name.lower()])], strict=False)
         out = {}
         for kit in kits:
             try:
-                recipe = reader.recipe(files[kit.name])
+                recipe = reader.recipe(files[kit.name.lower()])
             except (ValueError, KeyError) as e:
                 self.log(f"  paint {kit.name} skipped: {e}")
                 continue
@@ -88,8 +94,8 @@ class Build:
                 "legacyModel": kit.legacy_model, "wear": [kit.wear_min, kit.wear_max],
                 "rarity": kit.rarity, "weapons": kit.weapons,
                 "style": recipe["containers"]["paint"]["values"].get("F_PAINT_STYLE", 0),
-                "compositeShader": self.materials[recipe["containers"]["paint"]["material"]].shader.removesuffix(".vfx"),
-                "composite": files[kit.name], "recipe": recipe,
+                "compositeShader": self._composite_shader(recipe),
+                "composite": files[kit.name.lower()], "recipe": recipe,
             }
         return out
 

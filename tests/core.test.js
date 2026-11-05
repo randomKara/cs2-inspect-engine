@@ -2,6 +2,7 @@
 // Reference values were checked against the game's compiled expressions and against
 // ChainSkins' viewer (the uniforms it sends to the GPU for AK-47 | Case Hardened, seed 661).
 
+import { matrixColorCorrect2, matrixColorTint2 } from "../core/color-matrix.js";
 import { evaluate } from "../core/expression.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -228,4 +229,17 @@ test("inspect links: charms round-trip and map to their model", () => {
   assert.equal(decoded.keychains[0].pattern, 54321);
   const index = { weapons: { kc_missinglink_sam_catchup: { defindex: 1355, charmId: 10 } }, paints: {} };
   assert.deepEqual(itemFromInspect(decoded, index), { weapon: "kc_missinglink_sam_catchup", paint: null, seed: 54321, wear: 0 });
+});
+
+test("color matrices match ValveResourceFormat's tests", () => {
+  const close = (got, want) => got.flat().forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-4, `${i}: ${v} vs ${want[i]}`));
+  close(matrixColorTint2([1, 0, 0], 1), [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+  close(matrixColorTint2([0.8, 0.2, 0.1], 0.5), [0.1645362, 0.44809985, 0.004551423, 0.5782959, 0.039536193, 0.57309985,
+    0.004551423, 0.053295918, 0.039536167, 0.44809955, 0.12955141, -0.034203995, 0, 0, 0, 1]);
+  close(matrixColorTint2([0.3, 0.6, 0.9], 1), [0.35118392, 0.20231664, 0.0020549623, 0.071405314, 0.017850554, 0.5356501,
+    0.002054963, 0.2714053, 0.01785054, 0.20231657, 0.3353883, 0.47140527, 0, 0, 0, 1]);
+  close(matrixColorTint2([0.5, 0.5, 0.5], 1), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  close(matrixColorCorrect2([1, 1, 1], [0.5, 0.5, 0.5]), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  close(matrixColorCorrect2([1.2, 0.8, 1.5], [0.3, 0.4, 0.5]), [1.468918, 0.32775292, 0.003329038, -0.095573515,
+    0.028917892, 1.767753, 0.0033290382, -0.11957352, 0.028917892, 0.32775256, 1.4433291, -0.14357352, 0, 0, 0, 1]);
 });
