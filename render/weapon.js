@@ -1,10 +1,14 @@
 /**
  * Draws the weapon with the painted textures.
  *
- * Lighting is a small studio rig of spherical Gaussians (SG): soft area lights whose
- * diffuse and GGX specular response have closed forms, so the scene needs no environment
- * map, no prefiltering and no download. The rig follows the camera, so every angle is lit
- * like a product shot. SG formulas: M. Pettineo, "SG Series" (2016), after Wang et al. 2009.
+ * Lighting has two parts, both analytic, so the scene needs no environment map, no
+ * prefiltering and no download:
+ *   - a small rig of spherical Gaussian (SG) lights: soft area lights whose diffuse and GGX
+ *     specular response have closed forms (M. Pettineo, "SG Series" (2016), after Wang et al.);
+ *   - a procedural environment, seen in reflections and lighting the diffuse: a cool room
+ *     (bright ceiling strip, blue-grey walls, dark floor) like the game's inspect scene,
+ *     blurred with the roughness, with Karis' analytic approximation of the split-sum BRDF.
+ * Both follow the camera, so every angle is lit like a product shot.
  */
 
 import { compileProgram, setUniform } from "./gl.js";
@@ -45,12 +49,17 @@ uniform int uLayout;           // 0: csgo_weapon textures, 1: csgo_character tex
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
-uniform float uSheenScale;     // cloth sheen (characters)
+uniform float uSheenScale;     // cloth specular color scale (characters)
 uniform float uPearlescentScale;
 uniform vec3 uIridescence;     // strength (0 = off), scale, hue shift: the game's g_flIridescent*
 uniform vec3 uCameraPosition;
 uniform float uExposure;
-uniform vec3 uAmbientDiffuse;  // diffuse-only fill: lifts dielectrics without lighting up metal reflections
+uniform mat3 uCameraBasis;     // columns: camera right, up, forward (towards the viewer) in model space
+uniform vec3 uEnvSky;          // environment: ceiling, walls (horizon), floor; a: strength of the ceiling strip
+uniform vec3 uEnvHorizon;
+uniform vec3 uEnvGround;
+uniform float uEnvStrip;
+uniform float uEnvDiffuse;     // scale of the environment's diffuse lighting
 uniform vec3 uLightAxis[6];
 uniform vec4 uLight[6];        // rgb: amplitude, a: sharpness
 uniform int uDebug;
@@ -113,14 +122,36 @@ vec3 sgSpecular(vec3 axis, float sharpness, vec3 n, vec3 v, float roughness, vec
 // with Neubelt's visibility term, times the light's integral.
 vec3 sheen(vec3 axis, float sharpness, vec3 n, vec3 v, float roughness, vec3 color) {
   float nDotL = clamp(dot(n, axis), 0.0, 1.0);
-  float nDotV = max(dot(n, v), 0.001);
   if (nDotL <= 0.0) return vec3(0.0);
+  float nDotV = max(dot(n, v), 0.001);
   vec3 h = normalize(axis + v);
   float sin2 = max(1.0 - pow(dot(n, h), 2.0), 0.0078125);
   float inv = 1.0 / max(roughness * roughness, 0.07);
   float d = (2.0 + inv) * pow(sin2, inv * 0.5) / (2.0 * PI);
   float vis = 1.0 / (4.0 * (nDotL + nDotV - nDotL * nDotV));
-  return color * d * vis * nDotL * sgIntegral(sharpness);
+  return color * d * vis * nDotL * sgIntegral(sharpness) / (2.0 * PI);
+}
+
+// The procedural room, for a camera-space direction, blurred as for a GGX lobe of that roughness.
+vec3 environment(vec3 d, float roughness) {
+  float y = d.y;
+  float blur = 0.08 + roughness * roughness * 0.9;
+  vec3 c = mix(uEnvGround, uEnvHorizon, smoothstep(-0.35 - blur, 0.0 + blur * 0.3, y));
+  c = mix(c, uEnvSky, smoothstep(0.1 - blur * 0.5, 0.75 + blur * 0.25, y));
+  // a long light strip on the ceiling, along the camera's right axis, behind the viewer
+  float k = mix(80.0, 2.0, sqrt(roughness));
+  float strip = pow(max(0.0, y), k) * (1.0 + k) * 0.25 * mix(1.0, 0.25, roughness);
+  return c + vec3(0.9, 0.95, 1.0) * uEnvStrip * strip;
+}
+
+// Karis, "Physically Based Shading on Mobile" (2014): analytic fit of the split-sum BRDF.
+vec3 envBrdf(vec3 f0, float roughness, float nDotV) {
+  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+  const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+  vec4 r = roughness * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * nDotV)) * r.x + r.y;
+  vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+  return f0 * ab.x + ab.y;
 }
 
 // Khronos PBR Neutral tone mapping: keeps hues and saturation of the base colors.
@@ -185,7 +216,8 @@ void main() {
   if (uLayout == 0) albedo = pearlescent(albedo, uPearlescentScale * rm.a, clamp(dot(n, v), 0.0, 1.0));
   vec3 f0 = mix(vec3(0.04), albedo, metalness);
   if (uIridescence.x > 0.0) f0 = iridescent(f0, ng, v, uLightAxis[0], rm.b);
-  // Cloth: the game blends the specular color towards sqrt(albedo) * sheen scale where cloth is set.
+  // Cloth (csgo_character): where cloth is set, the specular color becomes sqrt(albedo) * sheen
+  // scale and the lobe a cloth one (below) instead of GGX.
   vec3 sheenColor = clamp(sqrt(albedo) * uSheenScale, 0.0, 1.0);
   vec3 diffuseColor = albedo * (1.0 - metalness);
 
@@ -197,7 +229,14 @@ void main() {
     color += amp * sgSpecular(uLightAxis[i], sharp, n, v, roughness, f0) * (1.0 - cloth);
     if (cloth > 0.0) color += cloth * amp * sheen(uLightAxis[i], sharp, n, v, roughness, sheenColor);
   }
-  color += diffuseColor * uAmbientDiffuse;
+  // environment: camera-space normal and reflection
+  mat3 toCamera = transpose(uCameraBasis);
+  float nDotV = clamp(dot(n, v), 0.001, 1.0);
+  vec3 envSpecular = environment(toCamera * reflect(-v, n), roughness) * envBrdf(f0, roughness, nDotV);
+  color += envSpecular * (1.0 - cloth);
+  // cloth under the environment: Charlie's directional albedo is about 0.1-0.2 for usual roughness
+  if (cloth > 0.0) color += cloth * sheenColor * environment(toCamera * n, 1.0) * 0.15;
+  color += diffuseColor * environment(toCamera * n, 1.0) * uEnvDiffuse;
   color *= mix(1.0, occlusion, 0.8);
 
   if (uDebug == 1) color = albedo;
@@ -212,19 +251,22 @@ void main() {
 /**
  * Studio rig, in camera space (x right, y up, z towards the viewer): key, fill, rim,
  * top softbox, floor bounce and a dim all-around ambient. rgb = amplitude, a = sharpness.
- * Tuned against the game's inventory icons: a dark surrounding with sharp highlights, so
- * metallic finishes keep deep colors, plus a diffuse-only ambient for painted and polymer parts
- * (its level checked against captures of the game's inspect view, darker than the icons).
+ * With ENVIRONMENT, tuned against captures of the game's inspect view (a cool, dim room with a
+ * bright ceiling), see docs/rendering.md.
  */
 export const STUDIO_RIG = [
-  { axis: [0.55, 0.65, 0.55], light: [4.0, 3.9, 3.7, 18.0] },
-  { axis: [-0.75, 0.25, 0.6], light: [0.6, 0.63, 0.7, 6.0] },
-  { axis: [0.1, 0.45, -0.9], light: [2.5, 2.5, 2.6, 16.0] },
-  { axis: [0.0, 1.0, 0.1], light: [0.3, 0.3, 0.32, 4.0] },
-  { axis: [0.0, -1.0, 0.2], light: [0.05, 0.05, 0.05, 2.0] },
-  { axis: [0.0, 0.0, 1.0], light: [0.08, 0.08, 0.09, 1.0] },
+  { axis: [0.55, 0.65, 0.55], light: [3.2, 3.25, 3.4, 18.0] },
+  { axis: [-0.75, 0.25, 0.6], light: [0.45, 0.5, 0.6, 6.0] },
+  { axis: [0.1, 0.45, -0.9], light: [2.2, 2.3, 2.6, 16.0] },
+  { axis: [0.0, 1.0, 0.1], light: [0.3, 0.32, 0.36, 4.0] },
+  { axis: [0.0, -1.0, 0.2], light: [0.04, 0.045, 0.05, 2.0] },
+  { axis: [0.0, 0.0, 1.0], light: [0.05, 0.055, 0.065, 1.0] },
 ];
-export const AMBIENT_DIFFUSE = [0.5, 0.52, 0.58];
+
+/** The procedural room (linear colors): ceiling, walls, floor, ceiling strip strength. */
+export const ENVIRONMENT = {
+  sky: [0.62, 0.65, 0.74], horizon: [0.4, 0.42, 0.47], ground: [0.15, 0.15, 0.16], strip: 2.0, diffuse: 1.7,
+};
 
 export class WeaponRenderer {
   constructor(gl) {
@@ -233,7 +275,7 @@ export class WeaponRenderer {
     this.exposure = 1.0;
     this.debug = 0;
     this.background = [0, 0, 0, 0];  // premultiplied RGBA; transparent by default
-    this.ambientDiffuse = AMBIENT_DIFFUSE.slice();
+    this.environment = structuredClone(ENVIRONMENT);
   }
 
   /**
@@ -256,8 +298,14 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uCameraPosition, camera.position);
     setUniform(gl, uniforms.uExposure, this.exposure);
     setUniform(gl, uniforms.uDebug, this.debug);
-    setUniform(gl, uniforms.uAmbientDiffuse, this.ambientDiffuse);
     const [right, up, forward] = camera.basis;
+    gl.uniformMatrix3fv(uniforms.uCameraBasis.location, false, [...right, ...up, ...forward]);
+    const env = this.environment;
+    setUniform(gl, uniforms.uEnvSky, env.sky);
+    setUniform(gl, uniforms.uEnvHorizon, env.horizon);
+    setUniform(gl, uniforms.uEnvGround, env.ground);
+    setUniform(gl, uniforms.uEnvStrip, env.strip);
+    setUniform(gl, uniforms.uEnvDiffuse, env.diffuse);
     const axes = [];
     const lights = [];
     for (const { axis, light } of STUDIO_RIG) {

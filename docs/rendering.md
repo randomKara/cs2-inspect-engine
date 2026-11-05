@@ -109,24 +109,34 @@ one square and repeats it.
 
 Parts without a paint (sticker gaps, unpainted materials) use their own render material.
 
+- gloves use the game's `csgo_character` layout instead: roughness in the normal map's blue
+  channel, metalness (G) and cloth (B) in the metalness map; where cloth is set the specular
+  color becomes `sqrt(albedo) * g_flSheenScale` (as in the game) with a cloth lobe (Charlie
+  distribution) instead of GGX.
+
 ### Lighting
 
-A studio rig of six spherical-Gaussian lights (key, fill, rim, top, floor, ambient) that
-follows the camera, with closed-form diffuse irradiance and GGX specular (M. Pettineo's
-"SG series"). Tone mapping is Khronos PBR Neutral, which keeps hues and saturation of the
-base colors, then sRGB encoding.
+Two analytic parts that follow the camera, so nothing is downloaded or prefiltered:
 
-This is **not** the game's lighting: the game renders the inspect view with its own scene,
-environment maps and post-processing. Colors of the painted texture are exact; their look
-under light is close but not identical.
+- a rig of six spherical-Gaussian lights (key, fill, rim, top, floor, ambient) with closed-form
+  diffuse irradiance and GGX specular (M. Pettineo's "SG series");
+- a procedural room (`ENVIRONMENT`: a bright ceiling with a light strip, blue-grey walls, a
+  dark floor) seen in reflections and lighting the diffuse, blurred with the roughness, with
+  Karis' analytic fit of the split-sum BRDF.
 
-The rig is tuned against the game's own renders that anyone can see: the **Steam market
-icons**, which CS2 renders with the paint kit's `seed` (from `items_game.txt`, 0 when absent)
-and its `wear_default`. They showed that the game surrounds the weapon with darkness and
-sharp highlights (metallic finishes such as Fade or Corinthian keep deep colors) while
-painted and polymer parts stay well lit: hence sharp lights, a dim environment, and a
-diffuse-only ambient (`AMBIENT_DIFFUSE`) that does not show in metal reflections. Finer
-calibration needs shots from the inspect view itself: see [golden/](../golden/README.md).
+Tone mapping is Khronos PBR Neutral, which keeps hues and saturation of the base colors, then
+sRGB encoding.
+
+This is **not** the game's lighting: the game renders the inspect view in its own scene (a
+warehouse corridor), with environment maps and post-processing. Colors of the painted texture
+are exact; their look under light is close but not identical.
+
+Calibration (2026-11-05), against captures of the game's inspect view (see
+[golden/](../golden/README.md)): on six weapons covering metal, paint and polymer, the mean
+color of the weapon's pixels matches the game's within 3 % per channel, and the dark tenth
+(shadows) within about 10 levels; gloves were checked by eye against 16 captures. Earlier, the
+Steam market icons (game renders with the paint kit's `seed` and `wear_default`) showed sharp
+highlights with deep metallic colors, which the sharp rig keeps.
 
 ## 3. Verified, approximate, open
 
@@ -137,7 +147,8 @@ calibration needs shots from the inspect view itself: see [golden/](../golden/RE
 | Paint logic (containers, mutators, conditions) | port of the composite material format; covers every mutator type found in the game's paint files |
 | sRGB reads, sampler states | from the shader declarations; pattern rule by style |
 | Normal decoding | checked against ValveResourceFormat |
-| Weapon render (lighting, pearlescence) | approximation, tuned against Steam icons (game renders) |
+| Weapon render (lighting, pearlescence) | approximation, calibrated against CS2 inspect captures |
+| Gloves (composite, pose, cloth) | the game's glove composite shader; pose and cloth lobe approximate (no inspect animation) |
 | Pattern sRGB reads | from the per-style declarations of the shader reconstruction: linear for styles 1, 2, 4, 5 and `S_USE_ALL_MASKS`, sRGB for patina age |
 | Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
 | `g_flUvScale1` (vertex shader) vs `g_flWeaponLength1 / 36` (pixel shader) | checked against CS2 captures |
