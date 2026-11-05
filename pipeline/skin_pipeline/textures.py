@@ -38,10 +38,13 @@ def _encode(image):
 
 
 def _resize(image, size):
+    """Downscales each channel on its own: resizing RGBA in Pillow premultiplies by alpha, which
+    zeroes the color of data textures whose alpha is 0 (masks, packed maps)."""
     if max(image.size) <= size:
         return image
     ratio = size / max(image.size)
-    return image.resize((max(1, round(image.width * ratio)), max(1, round(image.height * ratio))), Image.LANCZOS)
+    target = (max(1, round(image.width * ratio)), max(1, round(image.height * ratio)))
+    return Image.merge(image.mode, [band.resize(target, Image.LANCZOS) for band in image.split()])
 
 
 def write_texture(png, out_dir, max_size, small_size):
