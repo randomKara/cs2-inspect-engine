@@ -205,13 +205,15 @@ async function serveStatic(req, res, path) {
       info = await stat(file);
     }
     if (!info.isFile()) throw new Error("not a file");
-    // Asset files are named by content: they can be cached forever. Code and indexes revalidate.
+    // Asset files are named by content: they can be cached forever. Item data revalidates after
+    // 5 minutes; code on every load, so an update reaches pages as soon as they reload.
     const immutable = /\/(textures|meshes)\//.test(file);
+    const code = /\.(js|mjs|html)$/.test(file);
     res.writeHead(200, {
       "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
       "Content-Length": info.size,
       "Access-Control-Allow-Origin": "*",
-      "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "public, max-age=300",
+      "Cache-Control": immutable ? "public, max-age=31536000, immutable" : code ? "no-cache" : "public, max-age=300",
     });
     createReadStream(file).pipe(res);
   } catch {

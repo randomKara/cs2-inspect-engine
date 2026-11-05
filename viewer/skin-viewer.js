@@ -160,11 +160,12 @@ class SkinViewer extends HTMLElement {
       this.engine?.pan((2 * dx) / rect.width, (-2 * dy) / rect.height);
     };
     this.canvas.addEventListener("contextmenu", e => e.preventDefault());
+    this.canvas.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no auto-scroll
+    this.canvas.addEventListener("auxclick", e => e.preventDefault());
     this.canvas.addEventListener("pointerdown", e => {
       this.canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
       moving = e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey);
-      if (e.button === 1) e.preventDefault();  // no auto-scroll
     });
     this.canvas.addEventListener("pointermove", e => {
       const o = orbit();
