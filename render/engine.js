@@ -207,8 +207,11 @@ export class SkinEngine {
         occlusion: occlusion ?? this.defaults.white,
       };
       part.roughMetalSrgb = true;
-      const pearl = material.g_flPearlescentScale;
-      part.pearlescentScale = Array.isArray(pearl) ? pearl[0] : pearl ?? 0;
+      const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
+      part.pearlescentScale = first(material.g_flPearlescentScale);
+      part.iridescence = first(material.F_IRIDESCENCE)
+        ? [first(material.g_flIridescentStrength), first(material.g_flIridescentScale), first(material.g_flIridescentHueShift)]
+        : [0, 0, 0];
       part.rolled = result.rolled;
     }));
   }

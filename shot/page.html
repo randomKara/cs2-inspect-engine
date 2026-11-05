@@ -13,8 +13,17 @@
   import { SkinEngine } from "../render/engine.js";
   import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 
-  const canvas = document.getElementById("canvas");
+  let canvas = document.getElementById("canvas");
   let engine = null;
+
+  // A GPU under load (or reset) can lose the WebGL context: start over with a new canvas.
+  function resetIfLost() {
+    if (!engine || !engine.gl.isContextLost()) return;
+    const fresh = document.createElement("canvas");
+    canvas.replaceWith(fresh);
+    canvas = fresh;
+    engine = null;
+  }
 
   async function toBase64(blob) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -24,6 +33,7 @@
   }
 
   window.renderShot = async params => {
+    resetIfLost();
     canvas.width = params.width;
     canvas.height = params.height;
     engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", progressive: false, preserveDrawingBuffer: true });

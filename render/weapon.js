@@ -42,6 +42,7 @@ uniform sampler2D tNormal;     // hemi-octahedral normal in rg
 uniform sampler2D tOcclusion;  // ambient occlusion in r
 uniform bool uRoughMetalSrgb;  // composite output: stored through an sRGB target
 uniform float uPearlescentScale;
+uniform vec3 uIridescence;     // strength (0 = off), scale, hue shift: the game's g_flIridescent*
 uniform vec3 uCameraPosition;
 uniform float uExposure;
 uniform vec3 uAmbientDiffuse;  // diffuse-only fill: lifts dielectrics without lighting up metal reflections
@@ -119,6 +120,20 @@ vec3 neutralToneMap(vec3 color) {
   return mix(color, vec3(newPeak), g);
 }
 
+const vec3 LUMA = vec3(0.2125, 0.7154, 0.0721);
+
+// Iridescence, ported from the game's csgo_weapon shader: the specular color takes a rainbow
+// hue that turns with the view angle (against the normal and the main light), keeping its
+// luminance, weighted by the paint's mask (composite roughness pass, blue channel).
+vec3 iridescent(vec3 f0, vec3 n, vec3 v, vec3 lightDir, float mask) {
+  float h = fract((dot(v, n) + dot(v, lightDir)) * uIridescence.y + uIridescence.z) * 6.0;
+  vec3 hue = clamp(vec3(abs(h - 3.0) - 1.0, 2.0 - abs(h - 2.0), 2.0 - abs(h - 4.0)), 0.0, 1.0);
+  float lum = dot(f0, LUMA);
+  vec3 hn = normalize(max(hue, vec3(0.001)));
+  vec3 tinted = hn * min(lum / dot(hn, LUMA), 3.0 * lum * max(hue.r, max(hue.g, hue.b)));
+  return clamp(mix(f0, tinted, uIridescence.x * mask), 0.0, 1.0);
+}
+
 // Pearlescence: a view-dependent hue shift (approximation of the game's effect).
 vec3 pearlescent(vec3 albedo, float amount, float nDotV) {
   if (amount == 0.0) return albedo;
@@ -146,6 +161,7 @@ void main() {
 
   albedo = pearlescent(albedo, uPearlescentScale * rm.a, clamp(dot(n, v), 0.0, 1.0));
   vec3 f0 = mix(vec3(0.04), albedo, metalness);
+  if (uIridescence.x > 0.0) f0 = iridescent(f0, ng, v, uLightAxis[0], rm.b);
   vec3 diffuseColor = albedo * (1.0 - metalness);
 
   vec3 color = vec3(0.0);
@@ -237,6 +253,7 @@ export class WeaponRenderer {
       });
       setUniform(gl, uniforms.uRoughMetalSrgb, part.roughMetalSrgb);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
+      setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     }

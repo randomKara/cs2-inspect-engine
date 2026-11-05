@@ -76,9 +76,16 @@ class PagePool {
   async render(params) {
     const page = await this.acquire();
     try {
-      return await page.evaluate(p => window.renderShot(p), params);
-    } finally {
+      const result = await page.evaluate(p => window.renderShot(p), params);
       this.release(page);
+      return result;
+    } catch (e) {
+      // A failed page may hold a broken GPU context: replace it rather than reuse it.
+      this.count--;
+      page.close().catch(() => {});
+      const next = this.waiting.shift();
+      if (next) this.acquire().then(next);
+      throw e;
     }
   }
 }
