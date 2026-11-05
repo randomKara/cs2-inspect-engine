@@ -126,8 +126,8 @@ function conditionsHold(conditions, containers) {
   if (!conditions) return true;
   return conditions.every(c => {
     const value = containers[c.container]?.values[c.var];
-    if (!("equals" in c)) return value !== undefined && value !== null;
-    return sameValue(value, c.equals);
+    const test = "equals" in c ? sameValue(value, c.equals) : value !== undefined && value !== null;
+    return c.not ? !test : test;  // "not": the game's m_bPassWhenTrue = false
   });
 }
 

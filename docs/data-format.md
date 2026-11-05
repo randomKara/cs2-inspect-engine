@@ -127,7 +127,8 @@ part role. Coordinates are glTF's (Y up), in game units (inches).
 | `set` | `name`, `value` | sets one value |
 
 Condition: `{"container", "var", "equals"}` (text comparison, `true` ≡ `"1"`) or
-`{"container", "var"}` (the value exists).
+`{"container", "var"}` (the value exists); `"not": true` inverts it (the game's
+`m_bPassWhenTrue = false`).
 
 ## shaders/index.json
 

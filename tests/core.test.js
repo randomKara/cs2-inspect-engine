@@ -186,3 +186,17 @@ test("inspect link: encoding is the inverse of decoding", () => {
   assert.equal(back.paintSeed, 661);
   assert.equal(back.paintWear, Math.fround(0.15));
 });
+
+test("recipe: inverted conditions (m_bPassWhenTrue = false)", () => {
+  const recipe = {
+    containers: { target: { kind: "target" }, exposed: { kind: "values", values: { strength: 0.65, off: 0 } } },
+    mutators: [
+      { op: "init", from: "target" },
+      { op: "set", name: "F_IRIDESCENCE", value: 1, if: [{ container: "exposed", var: "strength", equals: "0", not: true }] },
+      { op: "set", name: "F_GLITTER", value: 1, if: [{ container: "exposed", var: "off", equals: "0", not: true }] },
+    ],
+  };
+  const { material } = runRecipe(recipe, { target: {}, attributes: {} }, { seed: 0, wear: 0 });
+  assert.equal(material.F_IRIDESCENCE, 1);
+  assert.equal(material.F_GLITTER, undefined);
+});

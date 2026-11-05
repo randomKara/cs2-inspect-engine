@@ -72,6 +72,8 @@ def _condition(c):
         cond["equals"] = c.get("m_strMutatorConditionContainerVarValue", "")
     elif kind != "COMP_MAT_MUTATOR_CONDITION_INPUT_CONTAINER_VALUE_EXISTS":
         raise ValueError(f"unsupported condition {kind}")
+    if c.get("m_bPassWhenTrue") is False:  # the condition passes when the test fails
+        cond["not"] = True
     return cond
 
 
