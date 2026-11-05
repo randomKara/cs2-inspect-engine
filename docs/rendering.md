@@ -156,8 +156,12 @@ highlights with deep metallic colors, which the sharp rig keeps.
 ## Liquid (csgo_simple_liquid)
 
 One item uses it: the Butane Buddy charm. The game's shader (refraction through a cube map,
-bubbles, a wobbling surface) is approximated in `render/weapon.js` (layout 3): the glass, where
-the color texture's alpha is 0, shows the environment behind it, tinted by the glass color; the
-liquid mask (`g_tLiquidMask`) fills it up to `g_flLiquidLevelHeight` of the part's height, in
-`g_vLiquidColor` turned by `g_flLiquidColorHueShift`, with a bright water line. Both values are
+bubbles, a wobbling surface) is approximated in `render/weapon.js` (layout 3). `g_tLiquidMask`
+tells the glass (white; its greys are wear on the glass) from the solid parts (black: lit as
+usual from the color texture, metal where its alpha is set). The solid parts are drawn with the
+opaque surfaces; the glass afterwards, blended (premultiplied alpha, no depth writes), its far
+side then its near side, so the background and the parts inside show through it. It is tinted
+by the color texture, with reflections stronger at grazing angles; below `g_flLiquidLevelHeight`
+of the part's height it holds the liquid, nearly opaque, `g_vLiquidColor` turned by
+`g_flLiquidColorHueShift`, darker at the bottom, with a bright water line. Both values are
 dynamic: the seed sets the level (45-80 %) and the hue (0-320°), as in the game.

@@ -75,6 +75,7 @@ uniform vec4 uLiquid;          // layout 3 (csgo_simple_liquid): level (0-1), pa
 uniform vec3 uLiquidColor;     // its color, linear
 uniform float uLiquidHue;      // and its hue turn (radians)
 uniform vec4 uGlass;           // environment seen through the glass, its brightness, water line, liquid roughness
+uniform int uLiquidPass;       // layout 3: 1 draws its solid parts only (mask 0), 2 its glass only
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
@@ -257,6 +258,15 @@ void main() {
     roughness = clamp(((roughness - 0.5) * uRoughMetal.x + 0.5) * uRoughMetal.y, 0.0, 1.0);
     metalness = mix(uRoughMetal.z, uRoughMetal.w, metalness);
   }
+  // csgo_simple_liquid: g_tLiquidMask tells the glass (white, its greys: wear on the glass) from
+  // the solid parts (black: color texture, metal where its alpha is set)
+  float glassMask = uLayout == 3 ? texture(tTintMask, vUv).r : 0.0;
+  bool isGlass = glassMask > 0.03;
+  if (uLayout == 3) {
+    if ((uLiquidPass == 1 && isGlass) || (uLiquidPass == 2 && !isGlass)) discard;
+    roughness = 0.35;
+    metalness = albedoTexel.a;
+  }
   roughness = clamp(roughness, 0.03, 1.0);
   metalness = clamp(metalness, 0.0, 1.0);
   float cloth = uLayout == 1 ? rm.b : 0.0;
@@ -332,27 +342,29 @@ void main() {
   color *= mix(1.0, occlusion, 0.8);
   if (uSelfIllum > 0.0) color += albedo * texture(tSelfIllum, vUv).r * uSelfIllum;
 
-  // csgo_simple_liquid with F_OPAQUE_REFRACT, approximated: the glass (color alpha 0) shows the
-  // environment behind it, refracted, over the liquid that fills it up to the seed's level, with
-  // a bright water line; the printed solid parts (alpha 1) are lit as above.
-  if (uLayout == 3 && albedoTexel.a < 0.5) {
+  // csgo_simple_liquid's glass, approximated: see-through, tinted by the color texture, with its
+  // wear (the mask's greys) and reflections; below the seed's level the liquid, nearly opaque,
+  // darker at the bottom, with a bright water line. Blended over what is behind it (premultiplied).
+  float alpha = 1.0;
+  if (uLayout == 3 && isGlass) {
     float h = (vPosition.y - uLiquid.y) / max(1e-6, uLiquid.z - uLiquid.y);
-    float inLiquid = texture(tTintMask, vUv).r * (1.0 - smoothstep(uLiquid.x - 0.004, uLiquid.x + 0.004, h));
-    vec3 behind = environment(toCamera * refract(-v, n, 1.0 / 1.04), 0.15) * uGlass.y;
-    vec3 liquid = rotateHue(uLiquidColor, uLiquidHue) * uLiquid.w;
-    // the liquid: its color lit by the environment through it, darker where the view grazes it
-    vec3 inside = liquid * (environment(toCamera * n, 1.0) * 0.6 + behind * 0.6) * mix(0.55, 1.0, nDotV);
-    // empty glass: what is behind it (the studio's walls, darker than its lights), tinted by the
-    // glass color the texture holds under its alpha
-    vec3 empty = albedo * environment(toCamera * refract(-v, n, 1.0 / 1.04), 0.6) * uGlass.x * 0.45;
-    vec3 glass = mix(empty, inside, inLiquid);
-    float line = uGlass.z * exp(-pow((h - uLiquid.x) / 0.012, 2.0)) * texture(tTintMask, vUv).r;
-    glass += liquid * line * 0.5;
-    vec3 f0g = vec3(0.04);
-    vec3 reflection = environment(toCamera * reflect(-v, n), 0.05) * envBrdf(f0g, 0.05, nDotV);
+    float below = 1.0 - smoothstep(uLiquid.x - 0.003, uLiquid.x + 0.003, h);
+    float wear = clamp((1.0 - glassMask) * 3.0, 0.0, 1.0);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - nDotV, 5.0);
+    float facing = gl_FrontFacing ? 1.0 : 0.35;  // the far side, seen through the near one
+    vec3 reflection = environment(toCamera * reflect(-v, n), 0.08) * mix(0.04, 1.0, fresnel);
     vec3 highlights = vec3(0.0);
-    for (int i = 0; i < 6; i++) highlights += uLight[i].rgb * sgSpecular(uLightAxis[i], uLight[i].a, n, v, 0.08, f0g);
-    color = glass * (1.0 - envBrdf(f0g, 0.05, nDotV).r) + reflection + highlights;
+    for (int i = 0; i < 6; i++) highlights += uLight[i].rgb * sgSpecular(uLightAxis[i], uLight[i].a, n, v, 0.08, vec3(0.04));
+    vec3 ambient = environment(toCamera * n, 1.0) * uEnvDiffuse + diffuseLight * 0.3;
+    vec3 liquid = rotateHue(uLiquidColor, uLiquidHue);
+    // the liquid's own texture: the glass's wear and the normal map's relief show through it
+    float relief = clamp(0.5 + 2.5 * (nt.x + nt.y), 0.0, 1.0);
+    vec3 liquidLit = liquid * ambient * uLiquid.w * 0.3 * mix(0.4, 1.0, smoothstep(0.0, max(0.05, uLiquid.x), h))
+      * (1.0 - 0.45 * wear) * mix(0.8, 1.1, relief);
+    vec3 haze = albedo * ambient * 0.6 * (1.0 + wear);
+    float line = uGlass.z * exp(-pow((h - uLiquid.x) / 0.01, 2.0));
+    color = mix(haze, liquidLit, below) + liquid * ambient * line * 0.6 + (reflection + highlights) * facing;
+    alpha = clamp(mix(0.32 + 0.35 * wear, 0.78, below) + fresnel * 0.4 + line * 0.3, 0.0, 1.0);
   }
 
   if (uDebug == 1) color = albedo;
@@ -360,7 +372,7 @@ void main() {
   else if (uDebug == 3) color = vec3(metalness);
   else if (uDebug == 4) color = n * 0.5 + 0.5;
   else color = neutralToneMap(color * uExposure);
-  outColor = vec4(linearToSrgb(clamp(color, 0.0, 1.0)), 1.0);
+  outColor = vec4(linearToSrgb(clamp(color, 0.0, 1.0)) * alpha, alpha);
 }
 `;
 
@@ -436,7 +448,7 @@ export class WeaponRenderer {
     const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5, tSelfIllum: 6 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
 
-    for (const part of parts) {
+    const drawPart = (part, liquidPass) => {
       const t = part.textures;
       [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo, t.glitter ?? t.normal, t.selfIllum ?? t.albedo].forEach((tex, unit) => {
         gl.activeTexture(gl.TEXTURE0 + unit);
@@ -466,7 +478,25 @@ export class WeaponRenderer {
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);
+      setUniform(gl, uniforms.uLiquidPass, liquidPass);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
+    };
+    // Opaque surfaces first (with the solid parts of liquid models); then the glass of liquid
+    // models, blended over them without writing depth: its far side (inside) then its near side.
+    const liquids = parts.filter(p => p.layout === 3);
+    for (const part of parts) drawPart(part, part.layout === 3 ? 1 : 0);
+    if (liquids.length) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.enable(gl.CULL_FACE);
+      for (const culled of [gl.FRONT, gl.BACK]) {  // the faces turned away first
+        gl.cullFace(culled);
+        for (const part of liquids) drawPart(part, 2);
+      }
+      gl.disable(gl.CULL_FACE);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
     }
     gl.bindVertexArray(null);
     for (let unit = 0; unit < 7; unit++) gl.bindSampler(unit, null);
