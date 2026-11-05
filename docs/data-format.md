@@ -187,7 +187,8 @@ Condition: `{"container", "var", "equals"}` (text comparison, `true` ≡ `"1"`) 
 Built by `pipeline/build.sh environments` from the game's menu scenes (the `*_vanity` map
 packages): each one's reflection probe (`env_cubemap_array`), decoded by Source2Viewer to an
 equirectangular HDR image. `index.json` lists `{name: {displayName, image, thumb, env, levels}}`:
-`<name>.jpg` is the background as shown (tone mapped like the engine, sRGB), `<name>-thumb.jpg`
-a small one, `<name>.bin` the lighting: linear RGB half floats, the mip chain `levels`
+`<name>.jpg` is the background: with `imageKind` "photo", the game's own view of the scene from
+its inspect camera (captured in CS2 with `golden/capture_bg.py`, shown flat, covering the
+canvas); with "panorama", the probe tone mapped like the engine. `<name>-thumb.jpg` is a small one, `<name>.bin` the lighting: linear RGB half floats, the mip chain `levels`
 ([width, height] from 256x128 down), level i blurred for roughness i / (levels - 1). The image's
 centre faces the camera, its top is up.
