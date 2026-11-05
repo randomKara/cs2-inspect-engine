@@ -48,13 +48,14 @@
     // the backdrop, also what glass shows behind it (csgo_simple_liquid)
     const [r, g, b, a] = params.background;
     engine.renderer.backdrop = params.backdrop ? backgroundColors(params.backdrop) : a > 0 ? [[r, g, b], [r, g, b], [r, g, b]].map(c => c.map(v => v / a)) : null;
+    await engine.setEnvironment(params.scene ?? null);  // a game scene: drawn behind the item, lights it
     engine.renderer.debug = params.debug ?? 0;
     engine.setView(params);
     engine.render();
     // A context lost during the render leaves a blank canvas: fail (the service retries on a new
     // page) rather than return, and cache, an empty image.
     if (engine.gl.isContextLost() || engine.gl.getError() === engine.gl.CONTEXT_LOST_WEBGL) throw new Error("WebGL context lost");
-    if (isBlank(engine.gl, params.background)) throw new Error("WebGL context lost (blank render)");
+    if (!params.scene && isBlank(engine.gl, params.background)) throw new Error("WebGL context lost (blank render)");
     let out = canvas;
     if (params.backdrop) {  // a preset background: painted under the render on a 2D canvas
       out = document.createElement("canvas");

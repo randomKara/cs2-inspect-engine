@@ -7,9 +7,11 @@
  * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low"),
  * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear),
  * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
- * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, or
- * transparent (the default: the page shows through). It can change at any time.
- * Changing seed or wear re-paints without loading anything. Drag to turn, right-drag (or
+ * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, one of
+ * the game's scenes (italy, dust2, mirage...; environments/index.json) or transparent (the
+ * default: the page shows through). It can change at any time.
+ * Changing seed or wear re-paints without loading anything. Drag to turn the item (any way, the
+ * camera and lights stay), right-drag (or
  * middle-drag, shift + drag, two fingers) to move, wheel or pinch to zoom (towards the pointer
  * or the fingers).
  *
@@ -63,8 +65,7 @@ class SkinViewer extends HTMLElement {
 
   attributeChangedCallback(name) {
     if (name === "background") {
-      this.backdrop.style.background = backgroundCss(this.getAttribute("background")) ?? "transparent";
-      this.engine?.setBackdrop(backgroundColors(this.getAttribute("background")));  // seen through glass
+      this.applyBackground();
       return;
     }
     if (this.isConnected) this.update();
@@ -122,7 +123,7 @@ class SkinViewer extends HTMLElement {
         onUpgrade: item => this.dispatchEvent(new CustomEvent("skin-upgrade", { detail: { weapon: item.weapon, paint: item.paint } })),
       });
       this.resize();
-      this.engine.setBackdrop(backgroundColors(this.getAttribute("background")));
+      this.applyBackground();
     }
     const item = inspect ? itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")) : this.item;
     const start = performance.now();
@@ -140,6 +141,19 @@ class SkinViewer extends HTMLElement {
       await this.engine.idle();  // the next repaint waits for the GPU: no backlog on slow GPUs
     } else await this.engine.load(item);
     this.dispatchEvent(new CustomEvent("skin-load", { detail: { ...item, ms: performance.now() - start } }));
+  }
+
+  /**
+   * background: a preset or a color, drawn behind the canvas (and seen through glass), or the
+   * name of a game scene (engine.setEnvironment: "italy", "dust2"...), drawn by the engine.
+   */
+  applyBackground() {
+    const value = this.getAttribute("background");
+    const css = backgroundCss(value);
+    this.backdrop.style.background = css ?? "transparent";
+    if (!this.engine) return;
+    this.engine.setBackdrop(backgroundColors(value));
+    this.engine.setEnvironment(css === null ? value : null).catch(error => this.dispatchEvent(new CustomEvent("skin-error", { detail: error })));
   }
 
   resize() {
@@ -185,8 +199,7 @@ class SkinViewer extends HTMLElement {
       if (pointers.size === 1) {
         if (moving) pan(e.clientX - last[0], e.clientY - last[1]);
         else {
-          o.yaw -= (e.clientX - last[0]) * 0.008;
-          o.pitch = Math.max(-1.4, Math.min(1.4, o.pitch + (e.clientY - last[1]) * 0.008));
+          this.engine.turn((e.clientX - last[0]) * 0.008, (e.clientY - last[1]) * 0.008);  // the item turns, freely
         }
       }
       pointers.set(e.pointerId, [e.clientX, e.clientY]);

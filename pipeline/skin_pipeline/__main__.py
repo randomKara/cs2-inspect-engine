@@ -2,11 +2,12 @@
 
     python -m skin_pipeline build   --game DIR --work DIR --out DIR [--weapons a,b] [--paints a,b] [--max-texture N]
     python -m skin_pipeline shaders --name NAME --dump DIR --combos FILE --vfx FILE --out DIR
+    python -m skin_pipeline environments --game DIR --work DIR --out DIR
 """
 
 import argparse
 
-from . import shaders
+from . import environments, shaders
 from .build import Build
 
 
@@ -29,10 +30,17 @@ def main():
     s.add_argument("--vfx", required=True, help="VRF reconstruction of csgo_customweapon (.vfx)")
     s.add_argument("--out", required=True)
 
+    e = sub.add_parser("environments", help="backgrounds and lighting from the game's menu scenes")
+    e.add_argument("--game", required=True)
+    e.add_argument("--work", required=True)
+    e.add_argument("--out", required=True)
+
     args = parser.parse_args()
     split = lambda v: [x for x in v.split(",") if x] if v else None
     if args.command == "build":
         Build(args.game, args.work, args.out, max_texture=args.max_texture).run(split(args.weapons), split(args.paints))
+    elif args.command == "environments":
+        environments.build(f"{args.game}/game/csgo", args.work, args.out)
     else:
         shaders.build(args.dump, args.combos, args.vfx, args.out, name=args.name)
 

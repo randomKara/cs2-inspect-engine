@@ -13,7 +13,7 @@ import { runRecipe } from "../core/recipe.js";
 import { readsSrgb, shaderUniforms, srgbToLinear, staticCombo, staticComboId } from "../core/shader-values.js";
 import { evaluate } from "../core/expression.js";
 import { Compositor } from "./composite.js";
-import { createContext, createHalfFloatTexture, createSampler, createTexture, solidTexture } from "./gl.js";
+import { createContext, createHalfFloatTexture, createMipChainTexture, createSampler, createTexture, solidTexture } from "./gl.js";
 import { uploadGlb } from "./glb.js";
 import { lookAt, multiply, perspective, vec3 } from "./math.js";
 import { LIQUID_DEFAULTS, LIQUID_SCALARS, WeaponRenderer } from "./weapon.js";
@@ -31,8 +31,13 @@ function defaultQuality() {
  * vectors in glTF axes (Source x, y, z = glTF z, x, y), lengths in inches as in the game.
  */
 function liquidValues(target, dynamic = {}) {
-  return seed => {
-    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": [0, 0, 1] };
+  // view: the camera's up, right and forward in the model's glTF space. The world is the view's:
+  // its up is the screen's, so the liquid falls to the bottom of the screen however the item is
+  // turned. The model's up (the liquid_surface bone's: Source z, glTF y) is read in that world.
+  return (seed, view) => {
+    const W = { x: view.forward, y: vec3.cross(view.up, view.forward), z: view.up };
+    const modelUp = [W.x[1], W.y[1], W.z[1]];
+    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": modelUp };
     const value = name => {
       if (dynamic[name]) try { return evaluate(dynamic[name], vars); } catch { /* the static value */ }
       return target[name] ?? LIQUID_DEFAULTS[name] ?? 0;
@@ -43,7 +48,9 @@ function liquidValues(target, dynamic = {}) {
     const scalars = new Float32Array(Math.ceil(LIQUID_SCALARS.length / 4) * 4);
     LIQUID_SCALARS.forEach((name, i) => { scalars[i] = scalar(name); });
     scalars[LIQUID_SCALARS.indexOf("g_flLiquidColorHueShift")] *= Math.PI / 180;  // Expression(radians(this))
-    const gravity = vector("g_vTestGravityDir");
+    const g = vector("g_vTestGravityDir");
+    const gravity = Math.hypot(...g) > 0 ? g : [0, 0, -1];
+    const toModel = v => vec3.add(vec3.add(vec3.scale(W.x, v[0]), vec3.scale(W.y, v[1])), vec3.scale(W.z, v[2]));
     return {
       scalars,
       vectors: {
@@ -53,7 +60,7 @@ function liquidValues(target, dynamic = {}) {
         g_vLiquidColor: vector("g_vLiquidColor").map(srgbToLinear),
         g_vBubbleColorInner: vector("g_vBubbleColorInner").map(srgbToLinear),
         g_vBubbleColorOuter: vector("g_vBubbleColorOuter").map(srgbToLinear),
-        uLqGravity: toGltf(Math.hypot(...gravity) > 0 ? gravity : [0, 0, -1]),
+        uLqGravity: toModel(gravity),  // world (the view's) to the model's glTF space
         uLqCenter: toGltf(vector("g_flLiquidCenterOffset")),
       },
     };
@@ -225,6 +232,37 @@ export class SkinEngine {
   }
 
   /**
+   * Shows the item in one of the game's scenes (environments/index.json: "italy", "dust2"...):
+   * its image behind the item, its light in the reflections and through glass; null goes back to
+   * the studio. Resolves once it is shown; unknown names reject.
+   */
+  async setEnvironment(name) {
+    if (!name) {
+      this.renderer.envMap = null;
+      this.render();
+      return;
+    }
+    const index = await this.fetchJson("environments/index.json");
+    const entry = index[name];
+    if (!entry) throw new Error(`unknown environment "${name}"`);
+    const map = await this.cached(`env:${name}`, async () => {
+      const [bin, bitmap] = await Promise.all([
+        this.fetchOk(entry.env).then(r => r.arrayBuffer()),
+        this.fetchOk(entry.image).then(r => r.blob()).then(b => createImageBitmap(b)),
+      ]);
+      let offset = 0;
+      const levels = entry.levels.map(([width, height]) => {
+        const data = new Uint16Array(bin, offset, width * height * 3);
+        offset += width * height * 3 * 2;
+        return { data, width, height };
+      });
+      return { env: createMipChainTexture(this.gl, levels), image: createTexture(this.gl, bitmap, { srgb: false, mipmaps: false }), levels: levels.length };
+    });
+    this.renderer.envMap = map;
+    this.render();
+  }
+
+  /**
    * The backdrop the canvas is shown over: three sRGB colors (0-1) of its radial gradient (centre,
    * middle, corners; viewer/backgrounds.js), or null. Materials that show what is behind them
    * (csgo_simple_liquid's glass) show it.
@@ -313,7 +351,7 @@ export class SkinEngine {
         const shader = part.info.shader ?? "";
         part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3 : 0;
         part.adjustments = colorAdjustments(target, part.info.dynamic, seed);
-        if (part.layout === 3) part.liquid = liquidValues(target, part.info.dynamic)(seed);
+        part.liquidValues = part.layout === 3 ? liquidValues(target, part.info.dynamic) : null;  // per view, in render()
         part.pearlescentScale = part.adjustments.pearlescentScale;
         part.iridescence = part.adjustments.iridescence;
         return;
@@ -403,6 +441,7 @@ export class SkinEngine {
     this.orbit.target = centre;
     this.orbit.radius = vec3.length(size) / 2;
     this.orbit.size = size;
+    this.orbit.free = null;
     this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
     this.fit();
@@ -463,7 +502,27 @@ export class SkinEngine {
   }
 
   /** Camera axes for the orbit angles, in the weapon's frame (front = side view, up = screen up). */
+  /**
+   * Turns the item in front of the camera, by (dx, dy) radians about the screen's vertical and
+   * horizontal axes (a drag right turns its front to the right, a drag down tips its top towards
+   * the viewer), with no limit: it can be turned upside down. The lights and the backdrop stay
+   * where they are, as in the game's inspect view.
+   */
+  turn(dx, dy) {
+    let { right, up, forward } = this.basis();
+    const rotate = (v, axis, angle) => vec3.add(vec3.add(vec3.scale(v, Math.cos(angle)), vec3.scale(vec3.cross(axis, v), Math.sin(angle))),
+      vec3.scale(axis, vec3.dot(axis, v) * (1 - Math.cos(angle))));
+    // the camera goes round the other way
+    forward = rotate(forward, up, -dx);
+    right = rotate(right, up, -dx);
+    forward = rotate(forward, right, -dy);
+    up = vec3.normalize(vec3.cross(forward, right));
+    right = vec3.normalize(vec3.cross(up, forward));
+    this.orbit.free = { right, up, forward: vec3.normalize(forward) };
+  }
+
   basis() {
+    if (this.orbit.free) return this.orbit.free;
     const { yaw, pitch, front = [0, 0, 1], up: frameUp = [0, 1, 0] } = this.orbit;
     const side = vec3.cross(frameUp, front);
     const forward = vec3.add(vec3.add(vec3.scale(front, Math.cos(yaw) * Math.cos(pitch)), vec3.scale(side, Math.sin(yaw) * Math.cos(pitch))), vec3.scale(frameUp, Math.sin(pitch)));
@@ -477,6 +536,7 @@ export class SkinEngine {
    */
   setView({ yaw = 0, pitch = 0, zoom = 1, span } = {}) {
     this.frame();
+    this.orbit.free = null;
     this.orbit.yaw += (yaw * Math.PI) / 180;
     this.orbit.pitch = Math.max(-1.5, Math.min(1.5, this.orbit.pitch + (pitch * Math.PI) / 180));
     this.fit();
@@ -509,6 +569,8 @@ export class SkinEngine {
     const parts = this.item.parts
       .filter(p => p.textures?.albedo && (p.info.role !== "stattrak" || stattrak !== null))
       .map(p => ({ ...p, sampler: this.meshSampler, statTrak: p.info.target?.F_STATTRAK ? stattrak : -1 }));
+    const view = this.basis();
+    for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(this.item.seed, view);
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

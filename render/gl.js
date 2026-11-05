@@ -146,6 +146,26 @@ export function createRenderTarget(gl, size, { srgb = true } = {}) {
  * A mipmapped 2D texture array made of existing textures, one per layer, scaled to the largest
  * (GPU blits). Used where a shader reads a numbered series of textures as one array.
  */
+/**
+ * A linear RGB half-float texture from a mip chain the caller computed (each level half the
+ * previous): levels = [{ data: Uint16Array, width, height }]. Wraps across, clamps up and down
+ * (an equirectangular environment).
+ */
+export function createMipChainTexture(gl, levels) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+  levels.forEach((l, i) => gl.texImage2D(gl.TEXTURE_2D, i, gl.RGB16F, l.width, l.height, 0, gl.RGB, gl.HALF_FLOAT, l.data));
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels.length - 1);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
 export function createTextureArray(gl, layers, { srgb = false } = {}) {
   const width = Math.max(...layers.map(t => t.width || 1));
   const height = Math.max(...layers.map(t => t.height || 1));

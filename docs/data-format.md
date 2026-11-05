@@ -181,3 +181,13 @@ Condition: `{"container", "var", "equals"}` (text comparison, `true` ≡ `"1"`) 
   `input_3 = overlay uv`; gloves (combo `S_BACKWARDS_COMPATIBILITY = 0`, the one every glove
   paint uses) `input_0 = (uv, uv)`, the pixel shader computing its own coordinates.
 - A texture read with two samplers gets one uniform per pair: `g_tLayerMask_with_g_sPoint`.
+
+## environments/
+
+Built by `pipeline/build.sh environments` from the game's menu scenes (the `*_vanity` map
+packages): each one's reflection probe (`env_cubemap_array`), decoded by Source2Viewer to an
+equirectangular HDR image. `index.json` lists `{name: {displayName, image, thumb, env, levels}}`:
+`<name>.jpg` is the background as shown (tone mapped like the engine, sRGB), `<name>-thumb.jpg`
+a small one, `<name>.bin` the lighting: linear RGB half floats, the mip chain `levels`
+([width, height] from 256x128 down), level i blurred for roughness i / (levels - 1). The image's
+centre faces the camera, its top is up.

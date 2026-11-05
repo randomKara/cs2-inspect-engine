@@ -24,7 +24,7 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `variant` | `hd` or `legacy`; default: `legacy` for legacy paints when the weapon has it |
 | `inspect` | an inspect link carrying the item data; replaces weapon, paint, seed and wear |
 | `stattrak` | a kill count: shows the StatTrak module and its counter (inspect links carry it) |
-| `background` | `studio`, `night`, `dusk`, `forest`, `light`, a `#hex` color, or `transparent` (default: the page shows through); can change at any time |
+| `background` | a game scene (`italy`, `dust2`, `mirage`, `inferno`, `anubis`, `ancient`, `ancient_night`, `nuke`, `overpass`, `vertigo`, `train`, `cache`, `office`, `baggage`, `warehouse`: CS2's menu backgrounds, which also light the item), or `studio`, `night`, `dusk`, `forest`, `light`, a `#hex` color, or `transparent` (default: the page shows through); can change at any time |
 | `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones) |
 
 Changing `seed` or `wear` re-paints without loading anything. Attributes set together
@@ -139,3 +139,11 @@ turns the GPU off.
 libraries bound in, no nvidia-container-toolkit needed) or with SwiftShader otherwise.
 Measured on a GTX 1060: about 1 s for the first shot (shaders and textures), then about
 50–80 ms per 1280×720 shot of an already loaded weapon, encoding included.
+
+## Turning and game scenes
+
+Dragging turns the item itself, freely (it can be turned upside down): the camera, the lights
+and the background stay, as in the game's inspect view. `engine.turn(dx, dy)` does the same
+from code. `engine.setEnvironment(name)` (or `<skin-viewer background="italy">`, or
+`/v1/shot?background=italy`) shows the item in one of the game's menu scenes: the scene behind
+it, its light in the reflections and through glass.

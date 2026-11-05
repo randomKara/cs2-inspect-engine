@@ -5,7 +5,7 @@
  *   GET /v1/shot?inspect=<inspect link>                                   -> image
  *       optional: width, height (default 1280x720), format (webp | png | jpeg), quality (0..1),
  *       yaw, pitch (degrees, relative to the side view), zoom, span (view width in model units:
- *       fixed framing for every weapon), background (hex, e.g. 111317)
+ *       fixed framing for every weapon), background (hex, e.g. 111317, a preset or a game scene: italy, dust2...)
  *   GET /v1/health                                                        -> { ok, pages, cached }
  *   GET /viewer/..., /render/..., /core/..., /examples/..., /assets/...   -> static files (CORS open)
  *
@@ -18,7 +18,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
@@ -48,6 +48,9 @@ const FORMATS = { webp: "image/webp", png: "image/png", jpeg: "image/jpeg", jpg:
 // -- rendering pages -------------------------------------------------------------------------
 
 const BACKGROUND_PRESETS = Object.keys(BACKGROUNDS);
+// the game's scenes the pipeline exported (environments/index.json), drawn by the engine
+let SCENES = [];
+try { SCENES = Object.keys(JSON.parse(readFileSync(join(ASSETS_DIR, "environments/index.json"), "utf8"))); } catch { /* none built */ }
 const RENDERS_PER_PAGE = Number(process.env.RENDERS_PER_PAGE ?? 50);
 
 class PagePool {
@@ -116,13 +119,16 @@ function shotParams(query) {
   const width = Math.round(num("width", 1280, 16, 7680));
   const height = Math.round(num("height", 720, 16, 4320));
   if (width * height > MAX_PIXELS) throw new RangeError(`at most ${MAX_PIXELS} pixels`);
-  // a 6-digit hex color, or a preset painted under the render (viewer/backgrounds.js)
+  // a 6-digit hex color, a preset painted under the render (viewer/backgrounds.js), or one of
+  // the game's scenes (environments/), drawn by the engine
   const hex = query.get("background");
+  const scene = hex && SCENES.includes(hex) ? hex : null;
   const preset = hex && BACKGROUND_PRESETS.includes(hex) ? hex : null;
-  if (hex && !preset && !/^[0-9a-fA-F]{6}$/.test(hex)) throw new RangeError(`background must be a 6-digit hex color or one of ${BACKGROUND_PRESETS.join(", ")}`);
-  const background = hex && !preset ? [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1) : [0, 0, 0, 0];
+  if (hex && !preset && !scene && !/^[0-9a-fA-F]{6}$/.test(hex))
+    throw new RangeError(`background must be a 6-digit hex color or one of ${[...BACKGROUND_PRESETS, ...SCENES].join(", ")}`);
+  const background = hex && !preset && !scene ? [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1) : [0, 0, 0, 0];
   const params = {
-    width, height, type: FORMATS[format], quality: num("quality", 0.92, 0, 1), background, backdrop: preset,
+    width, height, type: FORMATS[format], quality: num("quality", 0.92, 0, 1), background, backdrop: preset, scene,
     yaw: num("yaw", 0, -360, 360), pitch: num("pitch", 0, -90, 90), zoom: num("zoom", 1, 0.2, 5),
   };
   if (query.has("span")) params.span = num("span", 1, 0.05, 20);

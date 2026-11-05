@@ -203,7 +203,18 @@ vec3 sheen(vec3 axis, float sharpness, vec3 n, vec3 v, float roughness, vec3 col
 }
 
 // The procedural room, for a camera-space direction, blurred as for a GGX lobe of that roughness.
+// A game scene's environment (environments/<name>.bin): equirectangular, its centre in front of
+// the camera; mip i blurred for roughness i / (levels - 1).
+uniform bool uEnvMap;
+uniform sampler2D tEnv;
+uniform float uEnvLevels;
+
+vec2 equirect(vec3 d) {
+  return vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
 vec3 environment(vec3 d, float roughness) {
+  if (uEnvMap) return textureLod(tEnv, equirect(normalize(d)), clamp(roughness, 0.0, 1.0) * (uEnvLevels - 1.0)).rgb;
   float y = d.y;
   float blur = 0.08 + roughness * roughness * 0.9;
   vec3 c = mix(uEnvGround, uEnvHorizon, smoothstep(-0.35 - blur, 0.0 + blur * 0.3, y));
@@ -292,7 +303,7 @@ vec3 srgbToLinear(vec3 c) {
 // tone mapping turns back into its color; without a backdrop, the studio's environment.
 vec3 liquidBehind(vec3 d, float roughness) {
   vec3 c = transpose(uCameraBasis) * d;
-  if (!uBackdropOn) return environment(c, roughness);
+  if (uEnvMap || !uBackdropOn) return environment(c, roughness);  // a scene: its cube map, as in the game
   vec2 ndc = c.z < -1e-4 ? (c.xy / -c.z) / uTanHalfFov : normalize(c.xy + 1e-6) * 4.0;
   vec2 css = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);  // CSS: y down
   float r = length((css - vec2(0.5, 0.4)) / vec2(0.75, 0.65));
@@ -573,10 +584,35 @@ export const ENVIRONMENT = {
   sky: [0.62, 0.65, 0.74], horizon: [0.4, 0.42, 0.47], ground: [0.15, 0.15, 0.16], strip: 2.0, diffuse: 1.7,
 };
 
+// The scene's background behind the item: its image (already tone mapped) along each pixel's
+// view ray, the camera's own frame (it does not turn with the item).
+const SKY_VERTEX = `#version 300 es
+out vec2 vNdc;
+void main() {
+  vNdc = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  gl_Position = vec4(vNdc, 1.0, 1.0);
+}
+`;
+const SKY_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vNdc;
+uniform sampler2D tSky;
+uniform vec2 uTanHalfFov;
+out vec4 outColor;
+const float PI = 3.14159265;
+void main() {
+  vec3 d = normalize(vec3(vNdc * uTanHalfFov, -1.0));
+  vec2 uv = vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
+  outColor = vec4(textureLod(tSky, uv, 0.0).rgb, 1.0);  // sRGB bytes, written as they are
+}
+`;
+
 export class WeaponRenderer {
   constructor(gl) {
     this.gl = gl;
     this.program = compileProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER, "weapon");
+    this.sky = null;      // { program, uniforms } once a scene is shown
+    this.envMap = null;   // { env, image, levels }: a game scene behind the item (setEnvironment)
     this.exposure = 1.0;
     this.debug = 0;
     this.background = [0, 0, 0, 0];  // premultiplied RGBA; transparent by default
@@ -597,7 +633,29 @@ export class WeaponRenderer {
     gl.disable(gl.CULL_FACE);
     gl.clearColor(...this.background);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const map = this.envMap;
+    if (map) {
+      this.sky ??= compileProgram(gl, SKY_VERTEX, SKY_FRAGMENT, "sky");
+      gl.useProgram(this.sky.program);
+      gl.disable(gl.DEPTH_TEST);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, map.image);
+      gl.bindSampler(0, null);
+      gl.uniform1i(this.sky.uniforms.tSky.location, 0);
+      setUniform(gl, this.sky.uniforms.uTanHalfFov, camera.tanHalfFov ?? [1, 1]);
+      gl.bindVertexArray(null);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.useProgram(program);
+    setUniform(gl, uniforms.uEnvMap, Boolean(map));
+    if (map) {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, map.env);
+      gl.bindSampler(7, null);
+      gl.uniform1i(uniforms.tEnv.location, 7);
+      setUniform(gl, uniforms.uEnvLevels, map.levels);
+    }
 
     setUniform(gl, uniforms.uViewProjection, camera.viewProjection);
     setUniform(gl, uniforms.uCameraPosition, camera.position);

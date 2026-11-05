@@ -35,7 +35,7 @@
 </head>
 <body>
 <header>
-  <h1>CS2 Inspect Engine<small>The game's own paint shaders, in your browser. Drag to turn, right-drag to move, scroll to zoom.</small></h1>
+  <h1>CS2 Inspect Engine<small>The game's own paint shaders, in your browser. Drag to turn the item, right-drag to move, scroll to zoom.</small></h1>
   <div id="status">Loading…</div>
 </header>
 <skin-viewer id="viewer" assets="../assets/"></skin-viewer>
@@ -75,6 +75,15 @@ const paintsFor = key => Object.entries(index.paints)
   .sort(([, a], [, b]) => a.displayName.localeCompare(b.displayName));
 
 const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15 };
+
+// the game's scenes (its menu backgrounds), when the assets have them
+try {
+  const scenes = await (await fetch("../assets/environments/index.json")).json();
+  const group = document.createElement("optgroup");
+  group.label = "CS2 scenes";
+  group.innerHTML = Object.entries(scenes).map(([k, e]) => `<option value="${k}">${e.displayName}</option>`).join("");
+  $("bg").append(group);
+} catch { /* no scenes built */ }
 
 function fillPaints() {
   const it = byKey.get(state.weapon);

@@ -1,0 +1,128 @@
+"""Backgrounds from the game's own scenes: the maps CS2 shows behind its main menu (and behind an
+item being inspected), the "vanity" maps. Each one's reflection probe (env_cubemap_array, which
+Source2Viewer decodes to an equirectangular HDR image) becomes:
+
+    environments/index.json          {name: {displayName, image, env, levels}}
+    environments/<name>.jpg          the background, as the engine shows it (tone mapped, sRGB)
+    environments/<name>-thumb.jpg    a small one, for pickers
+    environments/<name>.bin          the lighting: linear RGB half floats, a mip chain from 256x128
+                                     down, each level blurred for a rougher reflection
+
+The image's centre faces the camera, its top is up. See docs/data-format.md.
+"""
+
+import glob
+import json
+import os
+
+import numpy as np
+from PIL import Image
+
+from . import vrf
+
+# name: (map package, probe index in its cube map array, display name). The probe is the one of
+# the menu scene.
+ENVIRONMENTS = {
+    "italy": ("cs_italy_vanity", 0, "Italy"),
+    "dust2": ("de_dust2_vanity", 0, "Dust II"),
+    "mirage": ("de_mirage_vanity", 0, "Mirage"),
+    "inferno": ("de_inferno_vanity", 0, "Inferno"),
+    "anubis": ("de_anubis_vanity", 0, "Anubis"),
+    "ancient": ("de_ancient_vanity", 0, "Ancient"),
+    "ancient_night": ("de_ancient_night_vanity", 1, "Ancient (night)"),
+    "nuke": ("de_nuke_vanity", 1, "Nuke"),
+    "overpass": ("de_overpass_vanity", 0, "Overpass"),
+    "vertigo": ("de_vertigo_vanity", 0, "Vertigo"),
+    "train": ("de_train_vanity", 0, "Train"),
+    "cache": ("de_cache_vanity", 1, "Cache"),
+    "office": ("cs_office_vanity", 0, "Office"),
+    "baggage": ("ar_baggage_vanity", 0, "Baggage"),
+    "warehouse": ("warehouse_vanity", 0, "Warehouse"),
+}
+ENV_SIZE = (256, 128)
+LEVELS = 6
+
+
+def read_exr(path):
+    import Imath
+    import OpenEXR
+    f = OpenEXR.InputFile(path)
+    window = f.header()["dataWindow"]
+    w, h = window.max.x - window.min.x + 1, window.max.y - window.min.y + 1
+    channel = lambda c: np.frombuffer(f.channel(c, Imath.PixelType(Imath.PixelType.FLOAT)), np.float32).reshape(h, w)
+    return np.stack([channel(c) for c in "RGB"], -1).astype(np.float32)
+
+
+def neutral_tone_map(c):
+    """The engine's tone mapping (render/weapon.js neutralToneMap), on an (..., 3) array."""
+    c = c.copy()
+    x = c.min(-1, keepdims=True)
+    c -= np.where(x < 0.08, x - 6.25 * x * x, 0.04)
+    peak = c.max(-1, keepdims=True)
+    start, d = 0.8 - 0.04, 0.2 + 0.04
+    new_peak = 1 - d * d / (peak + d - start)
+    compressed = c * new_peak / np.maximum(peak, 1e-6)
+    g = 1 - 1 / (0.15 * (peak - new_peak) + 1)
+    compressed = compressed * (1 - g) + new_peak * g
+    return np.where(peak < start, c, compressed)
+
+
+def to_srgb8(linear):
+    c = np.clip(linear, 0, 1)
+    c = np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+    return (c * 255 + 0.5).astype(np.uint8)
+
+
+def _blur_rows(img, sigma):
+    """Gaussian blur along x (wrapping round) then y (clamped), sigma in pixels."""
+    if sigma < 0.3:
+        return img
+    r = int(np.ceil(sigma * 3))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    out = sum(np.roll(img, i, axis=1) * w for i, w in zip(range(-r, r + 1), k))
+    padded = np.pad(out, ((r, r), (0, 0), (0, 0)), mode="edge")
+    return sum(padded[r + i:r + i + img.shape[0]] * w for i, w in zip(range(-r, r + 1), k))
+
+
+def lighting_levels(hdr):
+    """The mip chain: level i is 256 / 2^i wide, blurred for roughness i / (LEVELS - 1)."""
+    levels = []
+    for i in range(LEVELS):
+        w, h = ENV_SIZE[0] >> i, ENV_SIZE[1] >> i
+        img = np.concatenate([np.asarray(Image.fromarray(hdr[..., c]).resize((w, h), Image.BOX))[..., None] for c in range(3)], -1)
+        roughness = i / (LEVELS - 1)
+        levels.append(_blur_rows(img, roughness * roughness * w * 0.12))
+    return levels
+
+
+def build(vpk_dir, work_dir, out_dir, log=print):
+    target = os.path.join(out_dir, "environments")
+    os.makedirs(target, exist_ok=True)
+    index = {}
+    for name, (package, probe, display) in ENVIRONMENTS.items():
+        vpk = os.path.join(vpk_dir, "maps", package + ".vpk")
+        if not os.path.exists(vpk):
+            log(f"environment {name}: no {package}.vpk, skipped")
+            continue
+        folder = os.path.join(work_dir, "environments")
+        vrf.extract(vpk, folder, [f"maps/{package}/cubemaps/"], raw_textures=False)
+        # one EXR per probe (env_cubemap_array_f00.exr...), or one for a single probe
+        files = sorted(glob.glob(os.path.join(folder, "maps", package, "cubemaps", "env_cubemap_array*.exr")))
+        if not files:
+            log(f"environment {name}: no cube map, skipped")
+            continue
+        hdr = read_exr(files[min(probe, len(files) - 1)])
+        image = to_srgb8(neutral_tone_map(hdr))
+        Image.fromarray(image).save(os.path.join(target, f"{name}.jpg"), quality=88)
+        Image.fromarray(image).resize((128, 64), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+        levels = lighting_levels(hdr)
+        with open(os.path.join(target, f"{name}.bin"), "wb") as f:
+            for level in levels:
+                f.write(level.astype(np.float16).tobytes())
+        index[name] = {"displayName": display, "image": f"environments/{name}.jpg", "thumb": f"environments/{name}-thumb.jpg",
+                       "env": f"environments/{name}.bin", "levels": [list(level.shape[1::-1]) for level in levels]}
+        log(f"environment {name}: {display}")
+    with open(os.path.join(target, "index.json"), "w") as f:
+        json.dump(index, f, separators=(",", ":"))
+    return index
