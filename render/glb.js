@@ -16,7 +16,7 @@ export function parseGlb(buffer) {
 }
 
 /**
- * Uploads every primitive. Returns [{ vao, count, indexType, material, role, bounds }].
+ * Uploads every primitive. Returns [{ vao, count, indexType, material, role, bounds, surface: { area, centroid } }].
  */
 export function uploadGlb(gl, buffer) {
   const { json, bin } = parseGlb(buffer);
@@ -47,6 +47,23 @@ export function uploadGlb(gl, buffer) {
 
     const position = json.accessors[prim.attributes.POSITION];
     const material = json.materials[prim.material];
+    // the centre of its surface (triangles weighted by their area): a point on the item, where it
+    // turns round (an item's bounding box centre can be in the air)
+    const pos = accessor(prim.attributes.POSITION);
+    const stride = (pos.bv.byteStride ?? 12) / 4;
+    const p = new Float32Array(pos.bytes.buffer, pos.bytes.byteOffset, pos.bytes.byteLength / 4);
+    const idx = acc.componentType === 5125 ? new Uint32Array(bytes.buffer, bytes.byteOffset, acc.count)
+      : new Uint16Array(bytes.buffer, bytes.byteOffset, acc.count);
+    let area = 0;
+    const centroid = [0, 0, 0];
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      const a = idx[t] * stride, b = idx[t + 1] * stride, c = idx[t + 2] * stride;
+      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      const w = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+      area += w;
+      for (let k = 0; k < 3; k++) centroid[k] += w * (p[a + k] + p[b + k] + p[c + k]) / 3;
+    }
     return {
       vao,
       count: acc.count,
@@ -54,6 +71,7 @@ export function uploadGlb(gl, buffer) {
       material: material.name,
       role: material.extras?.role ?? "plain",
       bounds: { min: position.min, max: position.max },
+      surface: { area, centroid: area > 0 ? centroid.map(v => v / area) : position.min.map((v, k) => (v + position.max[k]) / 2) },
     };
   });
 }

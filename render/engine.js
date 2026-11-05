@@ -115,6 +115,8 @@ function colorAdjustments(target, dynamic = {}, seed = 0) {
   };
 }
 
+const MAX_ZOOM = 12;
+
 export class SkinEngine {
   /**
    * @param {HTMLCanvasElement|OffscreenCanvas} canvas
@@ -438,9 +440,18 @@ export class SkinEngine {
       this.orbit.front = unit(thin);
       this.orbit.up = unit(mid);
     }
-    this.orbit.target = centre;
+    // The item turns round the centre of its surface, which never moves: a point on the item
+    // (the bounding box centre can be in the air, beside a pistol's grip).
+    const shown = this.item.parts.filter(p => p.info.role !== "stattrak" || this.item.stattrak !== null);
+    const area = shown.reduce((sum, p) => sum + p.primitive.surface.area, 0);
+    const pivot = area > 0
+      ? shown.reduce((c, p) => vec3.add(c, vec3.scale(p.primitive.surface.centroid, p.primitive.surface.area / area)), [0, 0, 0])
+      : centre;
+    this.orbit.target = pivot;
     this.orbit.radius = vec3.length(size) / 2;
-    this.orbit.size = size;
+    // the box seen from the pivot: its half size on each axis, round the pivot
+    this.orbit.size = [0, 1, 2].map(i => 2 * Math.max(bounds.max[i] - pivot[i], pivot[i] - bounds.min[i]));
+    this.orbit.crop = { x: 0, y: 0, zoom: 1 };
     this.orbit.free = null;
     this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
@@ -459,7 +470,7 @@ export class SkinEngine {
   }
 
   /** Distance at which the box fills the view with a small margin, for the current angles. */
-  fit(margin = 1.12) {
+  fit(margin = 1.35) {
     const { right, up, forward } = this.basis();
     const half = this.orbit.size.map(v => v / 2);
     const extent = axis => half.reduce((sum, h, i) => sum + Math.abs(axis[i]) * h, 0);
@@ -470,29 +481,36 @@ export class SkinEngine {
   }
 
   /**
-   * Zooms by `factor` (< 1 closer) keeping the point under (x, y) in place: x and y in -1..1
-   * from the canvas centre (y up). The orbit's centre moves with it.
+   * Zooms the camera by `factor` (< 1 closer), towards the point under (x, y) (-1..1 from the
+   * canvas centre, y up), like a lens: the item does not move, and the view never gets wider than
+   * the first one (zooming out stops there).
    */
   zoomAt(factor, x = 0, y = 0) {
-    const { right, up } = this.basis();
-    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    const halfHeight = this.orbit.distance * Math.tan(this.verticalFov() / 2);
-    const move = 1 - factor;
-    this.orbit.target = vec3.add(this.orbit.target,
-      vec3.add(vec3.scale(right, x * halfHeight * aspect * move), vec3.scale(up, y * halfHeight * move)));
-    this.orbit.distance *= factor;
+    const crop = this.orbit.crop ??= { x: 0, y: 0, zoom: 1 };
+    const zoom = Math.min(MAX_ZOOM, Math.max(1, crop.zoom / factor));
+    // the point under the pointer, in the first view's coordinates, stays under it
+    const qx = crop.x + x / crop.zoom, qy = crop.y + y / crop.zoom;
+    Object.assign(crop, { zoom, x: qx - x / zoom, y: qy - y / zoom });
+    this.clampCrop();
   }
 
   /**
-   * Moves the scene across the view by (dx, dy) in -1..1 units of the canvas (x right, y up):
-   * the item follows the pointer. The orbit's centre moves with it.
+   * Moves the zoomed camera across the view by (dx, dy) in -1..1 units of the canvas: the view
+   * follows the pointer, within the first view (nothing moves when not zoomed).
    */
   pan(dx, dy) {
-    const { right, up } = this.basis();
-    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    const halfHeight = this.orbit.distance * Math.tan(this.verticalFov() / 2);
-    this.orbit.target = vec3.sub(this.orbit.target,
-      vec3.add(vec3.scale(right, dx * halfHeight * aspect), vec3.scale(up, dy * halfHeight)));
+    const crop = this.orbit.crop ??= { x: 0, y: 0, zoom: 1 };
+    crop.x -= dx / crop.zoom;
+    crop.y -= dy / crop.zoom;
+    this.clampCrop();
+  }
+
+  /** Keeps the zoomed part of the view inside the first view. */
+  clampCrop() {
+    const crop = this.orbit.crop;
+    const room = 1 - 1 / crop.zoom;
+    crop.x = Math.max(-room, Math.min(room, crop.x));
+    crop.y = Math.max(-room, Math.min(room, crop.y));
   }
 
   verticalFov() {
@@ -556,9 +574,13 @@ export class SkinEngine {
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const radius = this.orbit.radius ?? 1;
     const near = Math.max(0.01, distance - radius * 2);
-    const proj = perspective(this.verticalFov(), aspect, near, distance + radius * 2);
+    const lens = perspective(this.verticalFov(), aspect, near, distance + radius * 2);
+    // the camera's zoom: a part of the first view (centre crop.x, crop.y; crop.zoom times larger)
+    const crop = this.orbit.crop ?? { x: 0, y: 0, zoom: 1 };
+    const z = crop.zoom;
+    const proj = multiply([z, 0, 0, 0, 0, z, 0, 0, 0, 0, 1, 0, -crop.x * z, -crop.y * z, 0, 1], lens);
     const tanUp = Math.tan(this.verticalFov() / 2);
-    return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp] };
+    return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop };
   }
 
   render() {

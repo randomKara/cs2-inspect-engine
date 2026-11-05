@@ -162,6 +162,13 @@ class SkinViewer extends HTMLElement {
     this.engine.resize(rect.width, rect.height, Math.min(globalThis.devicePixelRatio || 1, 2));
   }
 
+  /** Puts the item back as it was first shown: turned, moved and zoomed as at the start. */
+  resetView() {
+    if (!this.engine?.item) return;
+    this.engine.frame();
+    this.engine.render();
+  }
+
   /** Zooms by `factor` keeping the scene point under the page coordinates (clientX, clientY) in place. */
   zoomAt(factor, clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();

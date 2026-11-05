@@ -116,6 +116,7 @@ uniform float uLqTime;         // the game's clock (seconds): moves the surface 
 uniform bool uBackdropOn;
 uniform vec3 uBackdrop[3];
 uniform vec2 uTanHalfFov;      // tan(fov / 2) across and up
+uniform vec3 uCrop;            // the camera's zoom: centre (first view's -1..1) and factor
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
@@ -305,6 +306,7 @@ vec3 liquidBehind(vec3 d, float roughness) {
   vec3 c = transpose(uCameraBasis) * d;
   if (uEnvMap || !uBackdropOn) return environment(c, roughness);  // a scene: its cube map, as in the game
   vec2 ndc = c.z < -1e-4 ? (c.xy / -c.z) / uTanHalfFov : normalize(c.xy + 1e-6) * 4.0;
+  ndc = (ndc - uCrop.xy) * uCrop.z;  // where it is on the canvas, the camera zoomed
   vec2 css = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);  // CSS: y down
   float r = length((css - vec2(0.5, 0.4)) / vec2(0.75, 0.65));
   vec3 g = r < 0.55 ? mix(uBackdrop[0], uBackdrop[1], r / 0.55) : mix(uBackdrop[1], uBackdrop[2], clamp((r - 0.55) / 0.45, 0.0, 1.0));
@@ -597,13 +599,19 @@ const SKY_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 vNdc;
 uniform sampler2D tSky;
-uniform vec2 uTanHalfFov;
+uniform vec2 uTanHalfFov;  // the background's own, wider than the item's: a far scene, not magnified
+uniform vec3 uCrop;        // the camera's zoom, as for the item
 out vec4 outColor;
 const float PI = 3.14159265;
 void main() {
-  vec3 d = normalize(vec3(vNdc * uTanHalfFov, -1.0));
+  vec3 d = normalize(vec3((uCrop.xy + vNdc / uCrop.z) * uTanHalfFov, -1.0));
   vec2 uv = vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
-  outColor = vec4(textureLod(tSky, uv, 0.0).rgb, 1.0);  // sRGB bytes, written as they are
+  // a little blur, as the game's depth of field: the scene is a 1024-pixel panorama
+  vec2 px = vec2(1.0) / vec2(textureSize(tSky, 0));
+  vec3 c = textureLod(tSky, uv, 0.0).rgb * 0.36;
+  c += (textureLod(tSky, uv + vec2(px.x, 0.0) * 1.5, 0.0).rgb + textureLod(tSky, uv - vec2(px.x, 0.0) * 1.5, 0.0).rgb
+      + textureLod(tSky, uv + vec2(0.0, px.y) * 1.5, 0.0).rgb + textureLod(tSky, uv - vec2(0.0, px.y) * 1.5, 0.0).rgb) * 0.16;
+  outColor = vec4(c, 1.0);  // sRGB bytes, written as they are
 }
 `;
 
@@ -634,6 +642,7 @@ export class WeaponRenderer {
     gl.clearColor(...this.background);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const map = this.envMap;
+    const crop = camera.crop ? [camera.crop.x, camera.crop.y, camera.crop.zoom] : [0, 0, 1];
     if (map) {
       this.sky ??= compileProgram(gl, SKY_VERTEX, SKY_FRAGMENT, "sky");
       gl.useProgram(this.sky.program);
@@ -642,7 +651,11 @@ export class WeaponRenderer {
       gl.bindTexture(gl.TEXTURE_2D, map.image);
       gl.bindSampler(0, null);
       gl.uniform1i(this.sky.uniforms.tSky.location, 0);
-      setUniform(gl, this.sky.uniforms.uTanHalfFov, camera.tanHalfFov ?? [1, 1]);
+      // the background through a 75° (vertical) lens, whatever the item's zoom
+      const [tx, ty] = camera.tanHalfFov ?? [1, 1];
+      const skyTan = Math.tan((75 * Math.PI) / 360);
+      setUniform(gl, this.sky.uniforms.uTanHalfFov, [skyTan * (tx / ty), skyTan]);
+      setUniform(gl, this.sky.uniforms.uCrop, crop);
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);
@@ -661,6 +674,7 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uCameraPosition, camera.position);
     setUniform(gl, uniforms.uExposure, this.exposure);
     setUniform(gl, uniforms.uTanHalfFov, camera.tanHalfFov ?? [1, 1]);
+    setUniform(gl, uniforms.uCrop, crop);
     setUniform(gl, uniforms.uBackdropOn, Boolean(this.backdrop));
     if (this.backdrop) gl.uniform3fv(uniforms.uBackdrop.location, this.backdrop.flat());
     setUniform(gl, uniforms.uLqTime, 0);

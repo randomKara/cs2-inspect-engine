@@ -142,8 +142,12 @@ Measured on a GTX 1060: about 1 s for the first shot (shaders and textures), the
 
 ## Turning and game scenes
 
-Dragging turns the item itself, freely (it can be turned upside down): the camera, the lights
-and the background stay, as in the game's inspect view. `engine.turn(dx, dy)` does the same
+Dragging turns the item itself, freely (it can be turned upside down), round the centre of its
+surface (a point on the item, computed per model), which never moves: the camera, the lights
+and the background stay, as in the game's inspect view. The wheel (or a pinch) zooms the
+camera, like a lens, towards the pointer: the item does not move, and the view never gets wider
+than the first one. Right-drag moves the zoomed camera across. `<skin-viewer>.resetView()`
+goes back to the first view. `engine.turn(dx, dy)` does the same
 from code. `engine.setEnvironment(name)` (or `<skin-viewer background="italy">`, or
 `/v1/shot?background=italy`) shows the item in one of the game's menu scenes: the scene behind
 it, its light in the reflections and through glass.
