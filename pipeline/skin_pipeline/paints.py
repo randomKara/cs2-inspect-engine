@@ -129,17 +129,25 @@ class PaintReader:
         return procedures[0]
 
     def _merged(self, vcompmat):
-        """Containers and mutators of a composite material, with its includes merged in.
+        """Containers, mutators and match filters of a composite material, with its includes merged in.
 
         An include comes first; the including file then adds loose variables to containers
         of the same alias, replaces their specific material, and appends its own mutators.
         """
         proc = self._procedure(vcompmat)
-        containers, mutators = {}, []
+        containers, mutators, filters = {}, [], []
         for include in proc.get("m_vecCompMatIncludes", []):
-            inc_containers, inc_mutators = self._merged(include)
+            inc_containers, inc_mutators, inc_filters = self._merged(include)
             containers.update(inc_containers)
             mutators += inc_mutators
+            filters += inc_filters
+        for f in proc.get("m_vecMatchFilters", []):
+            if f["m_nCompositeMaterialMatchFilterType"] != "MATCH_FILTER_MATERIAL_ATTRIBUTE_EXISTS":
+                raise ValueError(f"{vcompmat}: unsupported match filter {f['m_nCompositeMaterialMatchFilterType']}")
+            entry = {"attribute": f["m_strMatchFilter"]}
+            if f.get("m_bPassWhenTrue") is False:
+                entry["not"] = True
+            filters.append(entry)
         for c in proc.get("m_vecCompositeInputContainers", []):
             alias = c["m_strAlias"]
             merged = dict(containers.get(alias, {}))
@@ -149,16 +157,16 @@ class PaintReader:
             merged["m_vecLooseVariables"] = list(loose.values())
             containers[alias] = merged
         mutators += proc.get("m_vecPropertyMutators", [])
-        return containers, mutators
+        return containers, mutators, filters
 
     def specific_materials(self, vcompmat):
         """The .vmat files a composite material reads (to load them in one batch)."""
-        containers, _ = self._merged(vcompmat)
+        containers, _, _ = self._merged(vcompmat)
         return [c["m_strSpecificContainerMaterial"] for c in containers.values()
                 if c["m_nCompositeMaterialInputContainerSourceType"] == "CONTAINER_SOURCE_TYPE_SPECIFIC_MATERIAL"]
 
     def recipe(self, vcompmat):
-        containers, mutators = self._merged(vcompmat)
+        containers, mutators, filters = self._merged(vcompmat)
         out = {}
         for alias, c in containers.items():
             source = c["m_nCompositeMaterialInputContainerSourceType"]
@@ -180,4 +188,6 @@ class PaintReader:
             else:
                 raise ValueError(f"{vcompmat}: unsupported container source {source}")
             out[alias] = entry
-        return {"containers": out, "mutators": [_mutator(m) for m in mutators]}
+        # Which parts of the model the paint applies to: every filter must pass (an attribute of
+        # the part's material exists, or with "not" does not exist; SSG 08 paints skip the scope).
+        return {"containers": out, "mutators": [_mutator(m) for m in mutators], "applies": filters}

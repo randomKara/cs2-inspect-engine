@@ -25,6 +25,11 @@ function defaultQuality() {
   return small || lowMemory ? "low" : "high";
 }
 
+/** The paint's match filters (recipe "applies"): which parts of the model it paints. */
+function paintApplies(recipe, attributes = {}) {
+  return (recipe.applies ?? []).every(f => (f.attribute in attributes) !== Boolean(f.not));
+}
+
 /**
  * The color adjustments of a csgo_weapon material (charms): F_ENABLE_ADJUSTMENTS (contrast,
  * brightness, hue shift, saturation, masked by g_tTintMask) and the color tint. Parameters the
@@ -203,7 +208,7 @@ export class SkinEngine {
     const style = paintData?.style ?? 0;
     await Promise.all(parts.map(async part => {
       const target = part.info.target;
-      if (part.info.role !== "paint" || !paintData) {
+      if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
         const [albedo, roughMetal, normal, occlusion, tintMask, glitter] = await Promise.all([
           this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
           this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),

@@ -73,7 +73,7 @@ def build_variants(vpk, weapon, glb_path, materials):
         role = "paint" if painted else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
         part = {"material": material_path, "role": role, "shader": material.shader.removesuffix(".vfx"),
                 "target": _render_values(material),
-                "attributes": {k: v for k, v in material.attributes.items() if not isinstance(v, str)}}
+                "attributes": dict(material.attributes)}
         if inputs_path:
             part["compositeInputs"] = materials[inputs_path].values()
         if material.dynamic:

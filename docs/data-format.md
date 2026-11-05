@@ -129,6 +129,10 @@ part role. Coordinates are glTF's (Y up), in game units (inches).
 | `{"kind": "target_attribute", "attribute": "composite_inputs"}` | the part's `compositeInputs` |
 | `{"kind": "target_attribute_value", "attribute": "left"}` | one numeric attribute of the part (`{left: 1}`), gloves |
 
+`applies`: match filters, `[{"attribute", "not"?}]`: the paint goes on a part only if each
+attribute exists in the part's material `attributes` (or, with `"not": true`, does not); other
+parts keep their own material. SSG 08 paints, for instance, skip the scope (`scope_material`).
+
 `mutators`: run in order; each may carry `"if": [conditions]` (all must hold):
 
 | op | fields | effect |
