@@ -3,7 +3,7 @@
  *
  *   const engine = await SkinEngine.create(canvas, { assets: "/assets/" });
  *   await engine.load({ weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15 });
- *   engine.setItem({ seed: 151 });   // re-paints on the GPU: no download, about a millisecond
+ *   engine.setItem({ seed: 151 });   // re-paints on the GPU: no download, a few milliseconds
  *
  * Loading is the only slow part (meshes and textures are fetched once and cached); a new
  * seed or wear only re-runs the composite passes.
@@ -93,20 +93,20 @@ export class SkinEngine {
     const path = this.quality === "low" && ref.small ? ref.small : ref.url;
     const key = `${path}:${srgb ? "srgb" : "linear"}`;
     if (!this.textures.has(key)) {
-      const promise = ref.format === "rgb16f"
-        ? this.fetchOk(path).then(r => r.arrayBuffer()).then(buf => createHalfFloatTexture(this.gl, new Uint16Array(buf), ref.width, ref.height))
-        : this.fetchOk(path)
-        .then(r => r.blob())
-        .then(blob => createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" }))
-        .then(bitmap => {
-          const tex = createTexture(this.gl, bitmap, { srgb });
-          bitmap.close?.();
-          return tex;
-        });
+      const promise = this.decode(ref, path, srgb);
       promise.catch(() => this.textures.delete(key));
       this.textures.set(key, promise);
     }
     return this.textures.get(key);
+  }
+
+  async decode(ref, path, srgb) {
+    const res = await this.fetchOk(path);
+    if (ref.format === "rgb16f") return createHalfFloatTexture(this.gl, new Uint16Array(await res.arrayBuffer()), ref.width, ref.height);
+    const bitmap = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    const tex = createTexture(this.gl, bitmap, { srgb });
+    bitmap.close?.();
+    return tex;
   }
 
   async mesh(path) {
@@ -127,7 +127,7 @@ export class SkinEngine {
     const model = models[chosen] ?? models.hd ?? Object.values(models)[0];
     const primitives = await this.mesh(model.mesh);
 
-    const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, passes: [] }));
+    const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
     const first = this.item === null || this.item.weapon !== weapon;
     this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts };
     await this.prepare();
