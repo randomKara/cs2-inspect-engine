@@ -61,6 +61,17 @@ export CS2_DIR=~/cs2 VRF_DIR=~/vrf            # WORK_DIR=./work OUT_DIR=./assets
 
 A paint or weapon the pipeline cannot read is skipped with a message; the build goes on.
 
+### Pitfalls
+
+- **Alpha is data.** Many textures carry data in alpha (or have alpha 0 everywhere while RGB
+  holds masks). Pillow premultiplies RGBA when it resizes, which zeroes the color of such
+  textures: `textures.py` resizes each channel separately, and WebP is written with
+  `exact=True` so the encoder keeps RGB under transparent pixels.
+- **Decompiling a material exports its textures.** Source2Viewer-CLI writes every texture
+  of a `.vmat_c` it decompiles; reading the DATA block instead is instant.
+- **`-o` with one file.** Given a single input and a folder that does not exist yet,
+  Source2Viewer-CLI treats `-o` as a file name; `vrf.py` creates the folder first.
+
 ## Timings (8-core server)
 
 | | |
