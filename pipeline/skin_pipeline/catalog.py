@@ -8,7 +8,7 @@ from . import keyvalues
 
 @dataclass
 class Weapon:
-    """A paintable item: a weapon, a knife or a pair of gloves (kind)."""
+    """An item with a 3D model: a weapon or knife, a pair of gloves or a charm (kind)."""
     defindex: int
     name: str                 # weapon_ak47
     display_name: str         # AK-47
@@ -17,7 +17,9 @@ class Weapon:
     weapon_length: float      # paint_data WeaponLength
     camera_angles: list = None   # inventory icon camera (pitch, yaw, roll), degrees
     camera_offset: list = None   # inventory icon camera offset
-    kind: str = "weapon"         # "weapon" | "gloves"
+    kind: str = "weapon"         # "weapon" | "gloves" | "charm"
+    charm_id: int = None         # charms: keychain definition index (inspect links: keychains[0].stickerId)
+    material: str = None         # charms: material replacing the model's own (workshop charms)
 
 
 @dataclass
@@ -51,6 +53,10 @@ _GLOVE_PREFIXES = [
 ]
 
 
+# Every charm is the item "keychain" (defindex 1355); the charm itself is in the keychain slot.
+CHARM_DEFINDEX = 1355
+
+
 def _number_list(text):
     return [float(v) for v in text.split()] if text else None
 
@@ -62,6 +68,7 @@ class Catalog:
         tokens = next(iter(tokens.values()))["Tokens"]
         self.tokens = {k.lower(): v for k, v in tokens.items()}
         self.weapons = self._read_weapons()
+        self.weapons.update(self._read_charms())
         self.paint_kits = self._read_paint_kits()
         self._link_pairs()
 
@@ -126,6 +133,25 @@ class Catalog:
                 camera_offset=_number_list(image.get("camera_offset")),
             )
         return weapons
+
+    def _read_charms(self):
+        """Charms (keychain_definitions). Highlight reels take the model of their "base" charm."""
+        definitions = self.game.get("keychain_definitions", {})
+        by_name = {d["name"]: d for d in definitions.values() if "name" in d}
+        charms = {}
+        for index, entry in definitions.items():
+            if not index.isdigit() or "name" not in entry:
+                continue
+            merged = {**by_name.get(entry.get("base"), {}), **entry}
+            model = merged.get("pedestal_display_model")
+            if not model:
+                continue
+            charms[entry["name"]] = Weapon(
+                defindex=CHARM_DEFINDEX, name=entry["name"],
+                display_name=self.text(merged.get("loc_name", entry["name"])),
+                model=model, uv_scale=1.0, weapon_length=36.0, kind="charm",
+                charm_id=int(index), material=merged.get("keychain_material"))
+        return charms
 
     def _read_paint_kits(self):
         rarity = self.game.get("paint_kits_rarity", {})

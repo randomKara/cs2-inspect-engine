@@ -101,7 +101,9 @@ class Build:
         if todo:
             self.log(f"exporting {len(todo)} models")
             vrf.export_glb(self.vpk, todo, os.path.join(self.work, "models"))
-        render = {n: weapons.materials_of(self.vpk, catalog.weapons[n].model) for n in names}
+        render = {n: weapons.materials_of(self.vpk, catalog.weapons[n].model) + [catalog.weapons[n].material or ""]
+                  for n in names}
+        render = {n: [m for m in ms if m] for n, ms in render.items()}
         self.load_materials([m for ms in render.values() for m in ms], strict=False)
         self.load_materials([self.materials[m].attributes["composite_inputs"] for ms in render.values() for m in ms
                              if m in self.materials and "composite_inputs" in self.materials[m].attributes], strict=False)
@@ -125,6 +127,7 @@ class Build:
                 models_out[variant] = {"mesh": mesh, "parts": data["parts"]}
             out[name] = {
                 "name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model, "kind": w.kind,
+                **({"charmId": w.charm_id} if w.charm_id is not None else {}),
                 "paintData": {"uvScale": w.uv_scale, "weaponLength": w.weapon_length},
                 "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
                 "models": models_out,
@@ -204,7 +207,8 @@ class Build:
                 index.update({k: v for k, v in json.load(f).items() if k in ("weapons", "paints")})
         for name, w in weapon_data.items():
             index["weapons"][name] = {"defindex": w["defindex"], "displayName": w["displayName"],
-                                      "kind": w.get("kind", "weapon"), "variants": sorted(w["models"])}
+                                      "kind": w.get("kind", "weapon"), "variants": sorted(w["models"]),
+                                      **({"charmId": w["charmId"]} if "charmId" in w else {})}
         for name, p in paints.items():
             index["paints"][name] = {"index": p["index"], "displayName": p["displayName"], "style": p["style"],
                                      "legacyModel": p["legacyModel"], "wear": p["wear"], "rarity": p["rarity"],

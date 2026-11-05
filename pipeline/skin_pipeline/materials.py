@@ -9,7 +9,7 @@ also exports all its textures).
 import re
 from dataclasses import dataclass, field
 
-from . import kv3, vrf
+from . import expressions, kv3, vrf
 
 
 @dataclass
@@ -19,6 +19,7 @@ class Material:
     params: dict = field(default_factory=dict)      # g_* values: number or list of numbers
     textures: dict = field(default_factory=dict)    # g_t* -> compiled texture path (.vtex)
     attributes: dict = field(default_factory=dict)  # e.g. composite_inputs -> .vmat path
+    dynamic: dict = field(default_factory=dict)     # g_* computed at draw time: name -> expression text
 
     def values(self):
         """All values as one dict, textures as {"texture": path} (the recipe format)."""
@@ -46,6 +47,9 @@ def from_data(data):
         mat.attributes[p["m_name"]] = p["m_nValue"]
     for p in data.get("m_floatAttributes", []):
         mat.attributes.setdefault(p["m_name"], round(p["m_flValue"], 6))
+    used = data.get("m_renderAttributesUsed", [])
+    for p in data.get("m_dynamicParams", []):
+        mat.dynamic[p["m_name"]] = expressions.decode(p["m_value"], used)
     mat.params.pop("MaterialLayerReferenceShaderId_1", None)
     return mat
 

@@ -6,7 +6,7 @@ import re
 from . import meshes, vrf
 
 # Values of the weapon's render material the engine uses. Everything else (stickers...) is dropped.
-RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness")
+RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask")
 
 _MODEL_TOKENS = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"|m_boneName = \"([^\"]+)\"|(m_bones = )")
 
@@ -50,6 +50,8 @@ def build_variants(vpk, weapon, glb_path, materials):
     Returns {variant: {"primitives": [...arrays + material + role], "parts": [...]}}.
     """
     calls, skeletons = model_info(vpk, weapon.model)
+    if weapon.material:  # workshop charms: one blank model, a material per charm
+        calls = [(count, weapon.material, mesh) for count, _, mesh in calls]
     prims = meshes.model_primitives(glb_path)
     if [len(p["indices"]) for p in prims] != [c for c, _, _ in calls]:
         raise ValueError(f"{weapon.name}: draw calls do not match the exported meshes")
@@ -72,6 +74,8 @@ def build_variants(vpk, weapon, glb_path, materials):
                 "attributes": {k: v for k, v in material.attributes.items() if not isinstance(v, str)}}
         if inputs_path:
             part["compositeInputs"] = materials[inputs_path].values()
+        if material.dynamic:
+            part["dynamic"] = material.dynamic
         prim.update(material=material_path, role=role)
         v = variants.setdefault(variant, {"primitives": [], "parts": []})
         v["primitives"].append(prim)
