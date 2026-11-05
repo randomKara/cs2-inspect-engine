@@ -9,8 +9,9 @@
  * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, or
  * transparent (the default: the page shows through). It can change at any time.
- * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom
- * (towards the pointer or the fingers).
+ * Changing seed or wear re-paints without loading anything. Drag to turn, right-drag (or
+ * middle-drag, shift + drag, two fingers) to move, wheel or pinch to zoom (towards the pointer
+ * or the fingers).
  *
  * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }) when an item is on screen,
  * "skin-upgrade" when its full-resolution version replaces the first, lighter one,
@@ -152,30 +153,46 @@ class SkinViewer extends HTMLElement {
     const orbit = () => this.engine?.orbit;
     const redraw = () => requestAnimationFrame(() => this.engine?.render());
 
+    // Left drag turns; right or middle drag (or shift + left) moves the item; two fingers zoom and move.
+    let moving = false, middle = null;
+    const pan = (dx, dy) => {
+      const rect = this.canvas.getBoundingClientRect();
+      this.engine?.pan((2 * dx) / rect.width, (-2 * dy) / rect.height);
+    };
+    this.canvas.addEventListener("contextmenu", e => e.preventDefault());
     this.canvas.addEventListener("pointerdown", e => {
       this.canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      moving = e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey);
+      if (e.button === 1) e.preventDefault();  // no auto-scroll
     });
     this.canvas.addEventListener("pointermove", e => {
       const o = orbit();
       const last = pointers.get(e.pointerId);
       if (!o || !last) return;
       if (pointers.size === 1) {
-        o.yaw -= (e.clientX - last[0]) * 0.008;
-        o.pitch = Math.max(-1.4, Math.min(1.4, o.pitch + (e.clientY - last[1]) * 0.008));
+        if (moving) pan(e.clientX - last[0], e.clientY - last[1]);
+        else {
+          o.yaw -= (e.clientX - last[0]) * 0.008;
+          o.pitch = Math.max(-1.4, Math.min(1.4, o.pitch + (e.clientY - last[1]) * 0.008));
+        }
       }
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch) this.zoomAt(pinch / d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);  // towards the fingers
+        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        if (middle) pan(mid[0] - middle[0], mid[1] - middle[1]);
+        if (pinch) this.zoomAt(pinch / d, mid[0], mid[1]);  // towards the fingers
         pinch = d;
+        middle = mid;
       }
       redraw();
     });
     const release = e => {
       pointers.delete(e.pointerId);
-      if (pointers.size < 2) pinch = 0;
+      if (pointers.size < 2) { pinch = 0; middle = null; }
+      if (!pointers.size) moving = false;
     };
     this.canvas.addEventListener("pointerup", release);
     this.canvas.addEventListener("pointercancel", release);

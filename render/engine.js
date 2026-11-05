@@ -371,6 +371,18 @@ export class SkinEngine {
     this.orbit.distance *= factor;
   }
 
+  /**
+   * Moves the scene across the view by (dx, dy) in -1..1 units of the canvas (x right, y up):
+   * the item follows the pointer. The orbit's centre moves with it.
+   */
+  pan(dx, dy) {
+    const { right, up } = this.basis();
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const halfHeight = this.orbit.distance * Math.tan(this.verticalFov() / 2);
+    this.orbit.target = vec3.sub(this.orbit.target,
+      vec3.add(vec3.scale(right, dx * halfHeight * aspect), vec3.scale(up, dy * halfHeight)));
+  }
+
   verticalFov() {
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const fov = this.orbit.fov;
