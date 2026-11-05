@@ -128,7 +128,7 @@ def _glove_parts(pairs, materials):
     pieces = [(p, c) for p, c in pieces if len(p["indices"])]
     is_glove = lambda c: materials[c[1]].attributes.get("composite_target") == "true"
     hands = [{"gloves": [p for p, c in pieces if p["side"] == side and is_glove(c)],
-              "others": [p for p, c in pieces if p["side"] == side and not is_glove(c)]}
+              "others": [p for p, c in pieces if p["side"] == side and not is_glove(c)], "side": side}
              for side in (-1.0, 1.0)]
     meshes.pack_hands([h for h in hands if h["gloves"]])
     return [(p, c) for p, c in pieces if len(p["indices"])]

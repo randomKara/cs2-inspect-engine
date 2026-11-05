@@ -142,17 +142,19 @@ def split_by_side(primitive, x=0.0):
 
 
 def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.04):
-    """Shows the hands as the game's inspect view does: fingers up, the back of the left hand and
-    the palm of the right one facing the camera (+z), side by side, `gap` apart.
+    """Shows the hands fingers up, the backs of both facing the camera (+z), thumbs towards the
+    centre, side by side, `gap` apart.
 
-    hands: one {"gloves": [...], "others": [...]} per hand; the gloves set the transform, the
+    hands: one {"gloves": [...], "others": [...], "side": -1 | 1} per hand; the gloves set the transform, the
     others (bare hand and arm) are cut `wrist` x the glove's height below the glove.
     The rest pose has the arms hanging down, palms facing each other: each hand is turned half
-    a turn around z, then `turn` degrees around y, about the glove's centre, and moved along x.
+    a turn around z, then `turn` degrees around y (the other way for the right hand), about the
+    glove's centre, and moved along x.
     """
-    rotation = _rotation(1, turn) @ _rotation(2, 180.0)
     glove_points = lambda h: np.concatenate([g["positions"][np.unique(g["indices"])] for g in h["gloves"]])
     for hand in hands:
+        # the two hands turn opposite ways: both show their back, thumbs towards the centre
+        rotation = _rotation(1, turn if hand.get("side", -1) < 0 else -turn) @ _rotation(2, 180.0)
         parts = hand["gloves"] + hand["others"]
         used = glove_points(hand)
         centre = (used.min(axis=0) + used.max(axis=0)) / 2
@@ -165,8 +167,9 @@ def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.04):
         for p in hand["others"]:
             tris = p["indices"].reshape(-1, 3)
             p["indices"] = tris[(p["positions"][tris, 1] >= bottom).all(axis=1)].reshape(-1)
+        # the model's right hand (x < 0, facing away) goes on the right of the screen, and the left one on the left
         lo, hi = used[:, 0].min(), used[:, 0].max()
-        shift = hi + gap / 2 if hi <= 0 else lo - gap / 2 if lo >= 0 else 0.0
+        shift = lo - gap / 2 if hand.get("side", -1) < 0 else hi + gap / 2
         for p in parts:
             p["positions"][:, 0] -= shift
 

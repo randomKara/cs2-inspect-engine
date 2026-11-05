@@ -384,8 +384,19 @@ export class SkinEngine {
 
   /** Resizes the drawing buffer to the canvas' CSS size (call on resize). */
   resize(width, height, pixelRatio = 1) {
+    // The framing depends on the aspect ratio: frame again, keeping the user's zoom.
+    let zoom = null;
+    if (this.item && this.orbit.size) {
+      const distance = this.orbit.distance;
+      this.fit();
+      zoom = distance / this.orbit.distance;
+    }
     this.canvas.width = Math.max(1, Math.round(width * pixelRatio));
     this.canvas.height = Math.max(1, Math.round(height * pixelRatio));
+    if (zoom) {
+      this.fit();
+      this.orbit.distance *= zoom;
+    }
     this.render();
   }
 }

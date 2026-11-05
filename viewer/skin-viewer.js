@@ -44,6 +44,13 @@ class SkinViewer extends HTMLElement {
 
   disconnectedCallback() {
     this.resizeObserver?.disconnect();
+    // Browsers keep only a few WebGL contexts alive: free this one when the element leaves the
+    // page (unless it is only moved, i.e. connected again right away).
+    setTimeout(() => {
+      if (this.isConnected || !this.engine) return;
+      this.engine.gl.getExtension("WEBGL_lose_context")?.loseContext();
+      this.engine = null;
+    }, 0);
   }
 
   attributeChangedCallback() {
