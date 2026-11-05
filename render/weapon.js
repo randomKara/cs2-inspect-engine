@@ -44,6 +44,7 @@ uniform bool uRoughMetalSrgb;  // composite output: stored through an sRGB targe
 uniform float uPearlescentScale;
 uniform vec3 uCameraPosition;
 uniform float uExposure;
+uniform vec3 uAmbientDiffuse;  // diffuse-only fill: lifts dielectrics without lighting up metal reflections
 uniform vec3 uLightAxis[6];
 uniform vec4 uLight[6];        // rgb: amplitude, a: sharpness
 uniform int uDebug;
@@ -154,6 +155,7 @@ void main() {
     color += diffuseColor / PI * amp * sgIrradiance(uLightAxis[i], sharp, n);
     color += amp * sgSpecular(uLightAxis[i], sharp, n, v, roughness, f0);
   }
+  color += diffuseColor * uAmbientDiffuse;
   color *= mix(1.0, occlusion, 0.8);
 
   if (uDebug == 1) color = albedo;
@@ -168,15 +170,18 @@ void main() {
 /**
  * Studio rig, in camera space (x right, y up, z towards the viewer): key, fill, rim,
  * top softbox, floor bounce and a dim all-around ambient. rgb = amplitude, a = sharpness.
+ * Tuned against the game's inventory icons: a dark surrounding with sharp highlights, so
+ * metallic finishes keep deep colors, plus a diffuse-only ambient for painted and polymer parts.
  */
 export const STUDIO_RIG = [
-  { axis: [0.55, 0.65, 0.55], light: [3.2, 3.1, 2.9, 6.0] },
-  { axis: [-0.75, 0.25, 0.6], light: [1.0, 1.05, 1.15, 3.0] },
-  { axis: [0.1, 0.45, -0.9], light: [2.2, 2.2, 2.3, 8.0] },
-  { axis: [0.0, 1.0, 0.1], light: [0.9, 0.9, 0.95, 2.0] },
-  { axis: [0.0, -1.0, 0.2], light: [0.25, 0.24, 0.22, 1.5] },
-  { axis: [0.0, 0.0, 1.0], light: [0.35, 0.35, 0.37, 0.6] },
+  { axis: [0.55, 0.65, 0.55], light: [4.0, 3.9, 3.7, 18.0] },
+  { axis: [-0.75, 0.25, 0.6], light: [0.6, 0.63, 0.7, 6.0] },
+  { axis: [0.1, 0.45, -0.9], light: [2.5, 2.5, 2.6, 16.0] },
+  { axis: [0.0, 1.0, 0.1], light: [0.3, 0.3, 0.32, 4.0] },
+  { axis: [0.0, -1.0, 0.2], light: [0.05, 0.05, 0.05, 2.0] },
+  { axis: [0.0, 0.0, 1.0], light: [0.08, 0.08, 0.09, 1.0] },
 ];
+export const AMBIENT_DIFFUSE = [1.2, 1.22, 1.32];
 
 export class WeaponRenderer {
   constructor(gl) {
@@ -185,6 +190,7 @@ export class WeaponRenderer {
     this.exposure = 1.0;
     this.debug = 0;
     this.background = [0, 0, 0, 0];  // premultiplied RGBA; transparent by default
+    this.ambientDiffuse = AMBIENT_DIFFUSE.slice();
   }
 
   /**
@@ -206,6 +212,7 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uCameraPosition, camera.position);
     setUniform(gl, uniforms.uExposure, this.exposure);
     setUniform(gl, uniforms.uDebug, this.debug);
+    setUniform(gl, uniforms.uAmbientDiffuse, this.ambientDiffuse);
     const [right, up, forward] = camera.basis;
     const axes = [];
     const lights = [];

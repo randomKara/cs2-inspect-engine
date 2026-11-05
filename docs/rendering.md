@@ -115,8 +115,15 @@ base colors, then sRGB encoding.
 
 This is **not** the game's lighting: the game renders the inspect view with its own scene,
 environment maps and post-processing. Colors of the painted texture are exact; their look
-under light is close but not identical. Calibrating the rig against reference shots from
-the game is the job of [golden/](../golden/README.md).
+under light is close but not identical.
+
+The rig is tuned against the game's own renders that anyone can see: the **Steam market
+icons**, which CS2 renders with the paint kit's `seed` (from `items_game.txt`, 0 when absent)
+and its `wear_default`. They showed that the game surrounds the weapon with darkness and
+sharp highlights (metallic finishes such as Fade or Corinthian keep deep colors) while
+painted and polymer parts stay well lit: hence sharp lights, a dim environment, and a
+diffuse-only ambient (`AMBIENT_DIFFUSE`) that does not show in metal reflections. Finer
+calibration needs shots from the inspect view itself: see [golden/](../golden/README.md).
 
 ## 3. Verified, approximate, open
 
@@ -127,6 +134,7 @@ the game is the job of [golden/](../golden/README.md).
 | Paint logic (containers, mutators, conditions) | port of the composite material format; covers every mutator type found in the game's paint files |
 | sRGB reads, sampler states | from the shader declarations; pattern rule by style |
 | Normal decoding | checked against ValveResourceFormat |
-| Weapon render (lighting, pearlescence) | approximation |
+| Weapon render (lighting, pearlescence) | approximation, tuned against Steam icons (game renders) |
+| Pattern sRGB reads | from the per-style declarations of the shader reconstruction: linear for styles 1, 2, 4, 5 and `S_USE_ALL_MASKS`, sRGB for patina age |
 | Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
 | `g_flUvScale1` vs `g_flWeaponLength1 / 36` | `g_flUvScale1` confirmed on the legacy AK-47 only |
