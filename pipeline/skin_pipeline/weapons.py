@@ -62,6 +62,8 @@ def build_variants(vpk, weapon, glb_path, materials):
     pairs = list(zip(prims, calls))
     if weapon.kind == "gloves":
         pairs = _glove_parts(pairs, materials)
+    if weapon.name == "weapon_elite":
+        pairs = _dual_pistols(pairs)
 
     variants = {}
     for prim, (_, material_path, _) in pairs:
@@ -85,6 +87,31 @@ def build_variants(vpk, weapon, glb_path, materials):
         v["primitives"].append(prim)
         v["parts"].append(part)
     return variants
+
+
+# Camera of the items the pipeline poses, in glTF coordinates: looking along -front, up is up.
+# Other items are framed by the engine from their shape (side view, longest axis across).
+VIEWS = {
+    "gloves": {"front": [0, 0, 1], "up": [0, 1, 0]},   # posed fingers up, facing +z
+    "charm": {"front": [1, 0, 0], "up": [0, 1, 0]},    # modelled hanging from the origin along -y, facing +x
+    "weapon_elite": {"front": [1, 0, 0], "up": [0, 1, 0]},  # posed barrels up
+}
+
+
+def view_of(weapon):
+    return VIEWS.get(weapon.name) or VIEWS.get(weapon.kind)
+
+
+def _dual_pistols(pairs):
+    """Dual Berettas: the holster is not shown in the game's inspect view; the guns are posed
+    by meshes.pose_pair, separately for each model variant."""
+    pairs = [(p, c) for p, c in pairs if "holster" not in c[1]]
+    out = []
+    for mesh in sorted({p["mesh"] for p, _ in pairs}):
+        group = [(p, c) for p, c in pairs if p["mesh"] == mesh]
+        for (_, call), halves in zip(group, meshes.pose_pair([p for p, _ in group])):
+            out += [(h, call) for h in halves if len(h["indices"])]
+    return out
 
 
 def _glove_parts(pairs, materials):

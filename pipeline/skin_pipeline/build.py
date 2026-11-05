@@ -131,6 +131,7 @@ class Build:
                 **({"charmId": w.charm_id} if w.charm_id is not None else {}),
                 "paintData": {"uvScale": w.uv_scale, "weaponLength": w.weapon_length},
                 "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
+                **({"view": weapons.view_of(w)} if weapons.view_of(w) else {}),
                 "models": models_out,
             }
         return out

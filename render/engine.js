@@ -290,18 +290,14 @@ export class SkinEngine {
       max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
     }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
     const size = vec3.sub(bounds.max, bounds.min);
-    const unit = (i, sign = 1) => [0, 1, 2].map(k => (k === i ? sign : 0));
+    const unit = i => [0, 1, 2].map(k => (k === i ? 1 : 0));
     const centre = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
     const [thin, mid] = [0, 1, 2].sort((a, b) => size[a] - size[b]);
-    const kind = this.item.weaponData.kind;
-    if (kind === "gloves") {
-      // posed by the pipeline for a front view: fingers up, facing +z
-      this.orbit.front = unit(2);
-      this.orbit.up = unit(1);
-    } else if (kind === "charm") {
-      // hanging, as in the game: charms are modelled hanging from their origin along -y, facing +x
-      this.orbit.front = unit(0);
-      this.orbit.up = unit(1);
+    const view = this.item.weaponData.view;
+    if (view) {
+      // items the pipeline posed (gloves, charms, dual pistols) carry their camera
+      this.orbit.front = view.front;
+      this.orbit.up = view.up;
     } else {
       this.orbit.front = unit(thin);
       this.orbit.up = unit(mid);

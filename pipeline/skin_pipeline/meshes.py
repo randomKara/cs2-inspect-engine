@@ -112,10 +112,10 @@ def _rotation(axis, degrees):
     return m
 
 
-def split_by_side(primitive):
-    """Splits a primitive in two by the side (x < 0, x > 0) of each triangle's centre."""
+def split_by_side(primitive, x=0.0):
+    """Splits a primitive in two by the side (left or right of `x`) of each triangle's centre."""
     tris = primitive["indices"].reshape(-1, 3)
-    centre_x = primitive["positions"][tris, 0].mean(axis=1)
+    centre_x = primitive["positions"][tris, 0].mean(axis=1) - x
     pieces = []
     for side in (-1.0, 1.0):
         keep = tris[np.sign(centre_x) == side]
@@ -152,6 +152,36 @@ def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.25):
         shift = hi + gap / 2 if hi <= 0 else lo - gap / 2 if lo >= 0 else 0.0
         for p in parts:
             p["positions"][:, 0] -= shift
+
+
+def _transform(p, rotation, origin, offset):
+    p["positions"] = (p["positions"] - origin) @ rotation.T + offset
+    p["normals"] = p["normals"] @ rotation.T
+    p["tangents"] = np.concatenate([p["tangents"][:, :3] @ rotation.T, p["tangents"][:, 3:]], axis=1)
+
+
+def pose_pair(primitives, tilt=14.0):
+    """Dual pistols, shown as in the game's inspect view: a mirrored pair, barrels up and leaning
+    towards each other, grips crossing below. The rest pose has them lying parallel, one beside the other
+    along x: each primitive is split at the pair's centre, and each gun is stood up on its own.
+    Returns, for each primitive, its two halves (left, right).
+    """
+    points = np.concatenate([p["positions"][np.unique(p["indices"])] for p in primitives])
+    middle = (points[:, 0].min() + points[:, 0].max()) / 2
+    halves = [split_by_side(p, middle) for p in primitives]
+    for k, side in enumerate((-1.0, 1.0)):
+        guns = [h[k] for h in halves if len(h[k]["indices"])]
+        used = np.concatenate([g["positions"][np.unique(g["indices"])] for g in guns])
+        centre = (used.min(axis=0) + used.max(axis=0)) / 2
+        length = used[:, 2].max() - used[:, 2].min()
+        # barrel (z) up; the gun on the +z side turns round (mirror pair, grips towards the
+        # centre); then the muzzles lean towards each other
+        turn = _rotation(1, 180.0) if side > 0 else np.eye(3, dtype=np.float32)
+        rotation = _rotation(0, -side * tilt) @ turn @ _rotation(0, -90.0)
+        offset = np.array([middle, 0.0, side * 0.06 * length], np.float32)
+        for g in guns:
+            _transform(g, rotation, centre, offset)
+    return halves
 
 
 def _snorm8(v):
