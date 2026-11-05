@@ -44,6 +44,7 @@
     if (loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && !params.variant) await engine.setItem(item);
     else await engine.load({ ...item, variant: params.variant });
     engine.renderer.background = params.background;
+    engine.renderer.debug = params.debug ?? 0;
     engine.setView(params);
     engine.render();
     const blob = await new Promise(resolve => canvas.toBlob(resolve, params.type, params.quality));

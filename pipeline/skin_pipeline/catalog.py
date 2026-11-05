@@ -37,6 +37,20 @@ class PaintKit:
 _PAIR = re.compile(r"^\[([^\]]+)\]([a-z0-9_]+)$")
 
 
+# Glove paints are not listed with their gloves in items_game.txt (the glove cases' loot lists
+# live elsewhere); their name starts with the glove type. Longest prefix first.
+_GLOVE_PREFIXES = [
+    ("bloodhound_hydra_", "studded_hydra_gloves"),
+    ("bloodhound_", "studded_bloodhound_gloves"),
+    ("operation10_", "studded_brokenfang_gloves"),
+    ("handwrap_", "leather_handwraps"),
+    ("motorcycle_", "motorcycle_gloves"),
+    ("specialist_", "specialist_gloves"),
+    ("slick_", "slick_gloves"),
+    ("sporty_", "sporty_gloves"),
+]
+
+
 def _number_list(text):
     return [float(v) for v in text.split()] if text else None
 
@@ -142,6 +156,11 @@ class Catalog:
         pairs = set()
         for section in ("item_sets", "client_loot_lists", "revolving_loot_lists"):
             pairs.update(walk(self.game.get(section, {})))
+        for kit in self.paint_kits.values():
+            if kit.index >= 10000:  # glove paints
+                glove = next((g for prefix, g in _GLOVE_PREFIXES if kit.name.startswith(prefix)), None)
+                if glove:
+                    pairs.add((kit.name, glove))
         for paint, weapon in sorted(pairs):
             if paint in self.paint_kits and weapon in self.weapons:
                 self.paint_kits[paint].weapons.append(weapon)

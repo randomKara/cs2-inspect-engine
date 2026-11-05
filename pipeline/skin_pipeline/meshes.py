@@ -112,28 +112,46 @@ def _rotation(axis, degrees):
     return m
 
 
-def pack_hands(primitives, gap=0.02, turn=90.0):
+def split_by_side(primitive):
+    """Splits a primitive in two by the side (x < 0, x > 0) of each triangle's centre."""
+    tris = primitive["indices"].reshape(-1, 3)
+    centre_x = primitive["positions"][tris, 0].mean(axis=1)
+    pieces = []
+    for side in (-1.0, 1.0):
+        keep = tris[np.sign(centre_x) == side]
+        arrays = {k: primitive[k].copy() for k in ("positions", "normals", "tangents", "uvs")}
+        pieces.append({**primitive, **arrays, "indices": keep.reshape(-1), "side": side})
+    return pieces
+
+
+def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.25):
     """Shows the hands as the game's inspect view does: fingers up, the back of the left hand and
     the palm of the right one facing the camera (+z), side by side, `gap` apart.
 
-    The rest pose has the arms hanging down, palms facing each other: each hand (one primitive
-    per hand) is turned half a turn around z, then `turn` degrees around y, about its own
-    centre, and moved along x to the centre.
+    hands: one {"gloves": [...], "others": [...]} per hand; the gloves set the transform, the
+    others (bare hand and arm) are cut `wrist` x the glove's height below the glove.
+    The rest pose has the arms hanging down, palms facing each other: each hand is turned half
+    a turn around z, then `turn` degrees around y, about the glove's centre, and moved along x.
     """
     rotation = _rotation(1, turn) @ _rotation(2, 180.0)
-    for p in primitives:
-        used = p["positions"][np.unique(p["indices"])]
+    glove_points = lambda h: np.concatenate([g["positions"][np.unique(g["indices"])] for g in h["gloves"]])
+    for hand in hands:
+        parts = hand["gloves"] + hand["others"]
+        used = glove_points(hand)
         centre = (used.min(axis=0) + used.max(axis=0)) / 2
-        p["positions"] = (p["positions"] - centre) @ rotation.T + centre
-        p["normals"] = p["normals"] @ rotation.T
-        p["tangents"] = np.concatenate([p["tangents"][:, :3] @ rotation.T, p["tangents"][:, 3:]], axis=1)
-    for p in primitives:
-        used = p["positions"][np.unique(p["indices"])]
+        for p in parts:
+            p["positions"] = (p["positions"] - centre) @ rotation.T + centre
+            p["normals"] = p["normals"] @ rotation.T
+            p["tangents"] = np.concatenate([p["tangents"][:, :3] @ rotation.T, p["tangents"][:, 3:]], axis=1)
+        used = glove_points(hand)
+        bottom = used[:, 1].min() - wrist * (used[:, 1].max() - used[:, 1].min())
+        for p in hand["others"]:
+            tris = p["indices"].reshape(-1, 3)
+            p["indices"] = tris[(p["positions"][tris, 1] >= bottom).all(axis=1)].reshape(-1)
         lo, hi = used[:, 0].min(), used[:, 0].max()
-        if hi <= 0:      # left of the centre: bring its inner (right) edge to -gap / 2
-            p["positions"][:, 0] -= hi + gap / 2
-        elif lo >= 0:    # right of the centre
-            p["positions"][:, 0] -= lo - gap / 2
+        shift = hi + gap / 2 if hi <= 0 else lo - gap / 2 if lo >= 0 else 0.0
+        for p in parts:
+            p["positions"][:, 0] -= shift
 
 
 def _snorm8(v):

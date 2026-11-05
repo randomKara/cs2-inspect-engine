@@ -42,9 +42,6 @@ function transform(v, prefix, { rotation = 0, sizeMode = "uvScale", scaleName, o
   return texCoordTransform(scale, rot, ox, oy);
 }
 
-/** linear to sRGB gamma, per channel (the shader's SrgbLinearToGamma). */
-const linearToSrgb = c => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
-
 /**
  * Uniform values for one pass.
  * @param {object} values   the pass values (runRecipe output)
@@ -125,7 +122,8 @@ function gloveUniforms(values, defaults) {
   const out = { ...v };
   out.g_bPattern = num(v.F_PATTERN) ? 1 : 0;
   out.g_nOutputMode = num(v.F_OUTPUT_MODE);
-  out.g_fWearProgress = linearToSrgb(Math.min(1, Math.max(0, num(v.g_fWearProgress))));
+  // The shader lists two expressions for it; pow(wear, exponent) matches the game's captures.
+  out.g_fWearProgress = Math.pow(Math.min(1, Math.max(0, num(v.g_fWearProgress))), num(v.g_fWearExponent ?? 1));
   out.g_fFlipFixup = num(v.g_bFlipFixup) ? -1 : 1;
   out.g_fPaintShadowPower = Math.max(0.01, num(v.g_fPaintThickness) * 0.15);
   out.g_nPatternReplaceIndex = num(v.g_nPatternReplaceIndex) - 1;

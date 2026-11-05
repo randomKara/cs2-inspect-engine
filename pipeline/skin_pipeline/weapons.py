@@ -67,7 +67,8 @@ def build_variants(vpk, weapon, glb_path, materials):
         inputs_path = material.attributes.get("composite_inputs")
         painted = bool(inputs_path) or material.attributes.get("composite_target") == "true"
         role = "paint" if painted else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
-        part = {"material": material_path, "role": role, "target": _render_values(material),
+        part = {"material": material_path, "role": role, "shader": material.shader.removesuffix(".vfx"),
+                "target": _render_values(material),
                 "attributes": {k: v for k, v in material.attributes.items() if not isinstance(v, str)}}
         if inputs_path:
             part["compositeInputs"] = materials[inputs_path].values()
@@ -79,16 +80,22 @@ def build_variants(vpk, weapon, glb_path, materials):
 
 
 def _glove_parts(pairs, materials):
-    """Gloves: the detailed (viewmodel) mesh, gloves only (no bare arms), hands side by side.
-
-    In the rest pose the arms are spread (a T-pose): each hand is moved towards the centre.
+    """Gloves: the detailed (viewmodel) mesh, both gloves plus the bare hands (fingerless gloves
+    show the fingers), posed as in the game's inspect view (meshes.pack_hands).
     """
     names = {p["mesh"] for p, _ in pairs}
     mesh = "viewmodel" if "viewmodel" in names else sorted(names)[0]
-    kept = [(p, c) for p, c in pairs if p["mesh"] == mesh
-            and materials[c[1]].attributes.get("composite_target") == "true"]
-    meshes.pack_hands([p for p, _ in kept])
-    return kept
+    pairs = [(p, c) for p, c in pairs if p["mesh"] == mesh]
+    # Primitives can span both hands (one material for both arms, a strap of the right glove
+    # drawn on the left one): split them by side, then pose each hand with all its pieces.
+    pieces = [(piece, c) for p, c in pairs for piece in meshes.split_by_side(p)]
+    pieces = [(p, c) for p, c in pieces if len(p["indices"])]
+    is_glove = lambda c: materials[c[1]].attributes.get("composite_target") == "true"
+    hands = [{"gloves": [p for p, c in pieces if p["side"] == side and is_glove(c)],
+              "others": [p for p, c in pieces if p["side"] == side and not is_glove(c)]}
+             for side in (-1.0, 1.0)]
+    meshes.pack_hands([h for h in hands if h["gloves"]])
+    return [(p, c) for p, c in pieces if len(p["indices"])]
 
 
 def materials_of(vpk, model):

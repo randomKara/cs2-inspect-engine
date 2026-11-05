@@ -177,6 +177,7 @@ export class SkinEngine {
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
         };
         part.roughMetalSrgb = false;
+        part.layout = part.info.shader?.startsWith("csgo_character") ? 1 : 0;
         return;
       }
 
@@ -241,7 +242,8 @@ export class SkinEngine {
       max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
     }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
     const size = vec3.sub(bounds.max, bounds.min);
-    const [thin, mid] = [0, 1, 2].sort((a, b) => size[a] - size[b]);
+    // Gloves are posed for a front view (the pipeline sets them fingers up, facing +z).
+    const [thin, mid] = this.item.weaponData.kind === "gloves" ? [2, 1] : [0, 1, 2].sort((a, b) => size[a] - size[b]);
     const unit = i => [0, 1, 2].map(k => (k === i ? 1 : 0));
     this.orbit.target = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
     this.orbit.radius = vec3.length(size) / 2;
