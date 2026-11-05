@@ -8,20 +8,34 @@ from . import meshes, vrf
 # Values of the weapon's render material the engine uses. Everything else (stickers...) is dropped.
 RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness")
 
-_DRAW = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"")
+_MODEL_TOKENS = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"|m_boneName = \"([^\"]+)\"|(m_bones = )")
+
+
+def model_info(vpk, model):
+    """Draw calls and skeletons of a model, from its text dump.
+
+    Returns (calls, skeletons): calls = [(index_count, material, mesh_index)] in the .glb
+    primitive order; skeletons[mesh_index] = bone names. Each embedded mesh lists its draw
+    calls, then its skeleton.
+    """
+    text = vrf.resource_blocks(vpk, model + "_c")
+    calls, skeletons, count = [], [], None
+    for m in _MODEL_TOKENS.finditer(text):
+        if m.group(1):
+            count = int(m.group(1))
+        elif m.group(2) and count is not None:
+            calls.append((count, m.group(2), len(skeletons)))
+            count = None
+        elif m.group(4):
+            skeletons.append([])
+        elif m.group(3) and skeletons:
+            skeletons[-1].append(m.group(3))
+    return calls, skeletons
 
 
 def draw_calls(vpk, model):
     """[(index_count, material)] of every draw call of a model, in mesh order (the .glb primitive order)."""
-    text = vrf.resource_blocks(vpk, model + "_c")
-    calls, count = [], None
-    for m in _DRAW.finditer(text):
-        if m.group(1):
-            count = int(m.group(1))
-        elif count is not None:
-            calls.append((count, m.group(2)))
-            count = None
-    return calls
+    return [(count, material) for count, material, _ in model_info(vpk, model)[0]]
 
 
 def _render_values(material):
@@ -35,13 +49,16 @@ def build_variants(vpk, weapon, glb_path, materials):
     materials: dict .vmat -> Material, holding every render and composite-inputs material.
     Returns {variant: {"primitives": [...arrays + material + role], "parts": [...]}}.
     """
-    calls = draw_calls(vpk, weapon.model)
+    calls, skeletons = model_info(vpk, weapon.model)
     prims = meshes.model_primitives(glb_path)
-    if [len(p["indices"]) for p in prims] != [c for c, _ in calls]:
+    if [len(p["indices"]) for p in prims] != [c for c, _, _ in calls]:
         raise ValueError(f"{weapon.name}: draw calls do not match the exported meshes")
+    for prim, (_, _, mesh_index) in zip(prims, calls):
+        prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
+    meshes.drop_stray_ammo(prims)
 
     variants = {}
-    for prim, (_, material_path) in zip(prims, calls):
+    for prim, (_, material_path, _) in zip(prims, calls):
         variant = "legacy" if "legacy" in prim["mesh"] else "hd"
         material = materials[material_path]
         inputs_path = material.attributes.get("composite_inputs")

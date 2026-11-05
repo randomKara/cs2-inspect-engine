@@ -6,6 +6,7 @@ size with no visible difference. The output stays a regular .glb that any glTF v
 """
 
 import json
+import re
 import struct
 
 import numpy as np
@@ -41,12 +42,20 @@ def accessor(doc, binary, index):
 
 
 def model_primitives(path):
-    """Reads every primitive of every mesh: [{mesh, positions, normals, tangents, uvs, indices}]."""
+    """Reads every primitive of every mesh: [{mesh, positions, normals, tangents, uvs, indices, bones}].
+
+    bones: the dominant bone of each vertex (None when the mesh is not skinned).
+    """
     doc, binary = read_glb(path)
     out = []
     for mesh in doc["meshes"]:
         for prim in mesh["primitives"]:
             a = prim["attributes"]
+            bones = None
+            if "JOINTS_0" in a and "WEIGHTS_0" in a:
+                joints = accessor(doc, binary, a["JOINTS_0"])
+                weights = accessor(doc, binary, a["WEIGHTS_0"])
+                bones = joints[np.arange(len(joints)), weights.argmax(axis=1)]
             out.append({
                 "mesh": mesh["name"].rsplit(".", 1)[-1],
                 "positions": accessor(doc, binary, a["POSITION"]).astype(np.float32),
@@ -54,8 +63,44 @@ def model_primitives(path):
                 "tangents": accessor(doc, binary, a["TANGENT"]).astype(np.float32),
                 "uvs": accessor(doc, binary, a["TEXCOORD_0"]).astype(np.float32),
                 "indices": accessor(doc, binary, prim["indices"]).reshape(-1).astype(np.uint32),
+                "bones": bones,
             })
     return out
+
+
+_AMMO_BONE = re.compile(r"^(shell|bullet|round|ammo|cartridge)\d*$", re.I)
+
+
+def drop_stray_ammo(primitives, margin=0.04):
+    """Removes spare ammunition parked away from the weapon in the rest pose (the XM1014's shells).
+
+    The export has no skeleton, so animated pieces sit where their bones rest. A piece is the
+    triangles of one dominant bone. It is dropped when its bone is named like ammunition
+    (`shell1`, `bullet2`...) and its centre lies outside the bounding box of the body (the bone
+    with most vertices) enlarged by `margin` times the weapon's length, so rounds that rest in
+    place (a revolver's cylinder) stay. Glb joint indices are the mesh's bone indices plus one.
+    """
+    skinned = [p for p in primitives if p["bones"] is not None and p.get("bone_names")]
+    if not skinned:
+        return primitives
+    body = np.bincount(np.concatenate([p["bones"] for p in skinned])).argmax()
+    body_pos = np.concatenate([p["positions"][p["bones"] == body] for p in skinned])
+    lo, hi = body_pos.min(axis=0), body_pos.max(axis=0)
+    pad = (hi - lo).max() * margin
+    lo, hi = lo - pad, hi + pad
+    for p in skinned:
+        tri = p["indices"].reshape(-1, 3)
+        tri_bone = p["bones"][tri[:, 0]]
+        keep = np.ones(len(tri), bool)
+        for bone in np.unique(tri_bone):
+            index = int(bone) - 1
+            if index < 0 or index >= len(p["bone_names"]) or not _AMMO_BONE.match(p["bone_names"][index]):
+                continue
+            centre = p["positions"][tri[tri_bone == bone].reshape(-1)].mean(axis=0)
+            if np.any(centre < lo) or np.any(centre > hi):
+                keep &= tri_bone != bone
+        p["indices"] = tri[keep].reshape(-1)
+    return primitives
 
 
 def _snorm8(v):
