@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skin Explorer</title>
+<style>
+  :root { --bg: #111317; --panel: #1b1e24; --fg: #e9eaee; --muted: #9aa0aa; --line: #2b2f37; --accent: #f2a541; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 16px; height: 100vh; }
+  skin-viewer { height: 100%; aspect-ratio: auto; background: radial-gradient(circle at 50% 40%, #2a2e36, #111317 75%); border-radius: 12px; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow: auto; }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  label { display: block; color: var(--muted); margin: 12px 0 4px; }
+  select, input[type=number] { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row > * { flex: 1; }
+  button { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; flex: 0 0 auto; }
+  button:hover { border-color: var(--accent); }
+  .status { color: var(--muted); font-size: 12px; margin-top: 16px; white-space: pre-line; }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+  @media (max-width: 800px) {
+    main { grid-template-columns: 1fr; height: auto; }
+    skin-viewer { height: 60vh; }
+  }
+</style>
+<script type="module" src="../../viewer/skin-viewer.js"></script>
+</head>
+<body>
+<main>
+  <skin-viewer id="viewer" assets="../../assets/"></skin-viewer>
+  <aside>
+    <h1>Skin Explorer</h1>
+    <label for="weapon">Weapon</label>
+    <select id="weapon"></select>
+    <label for="paint">Paint</label>
+    <select id="paint"></select>
+    <label for="seed">Seed</label>
+    <div class="row">
+      <button id="prev" title="Previous seed (←)">−</button>
+      <input id="seed" type="number" min="0" max="1000" value="661">
+      <button id="next" title="Next seed (→)">+</button>
+    </div>
+    <input id="seedRange" type="range" min="0" max="1000" value="661">
+    <label for="wear">Wear (float)</label>
+    <div class="row">
+      <input id="wearRange" type="range" min="0" max="1" step="0.001" value="0.15">
+      <input id="wear" type="number" min="0" max="1" step="0.001" value="0.15" style="flex: 0 0 90px">
+    </div>
+    <label for="debug">View</label>
+    <select id="debug">
+      <option value="0">Render</option>
+      <option value="1">Albedo</option>
+      <option value="2">Roughness</option>
+      <option value="3">Metalness</option>
+      <option value="4">Normals</option>
+    </select>
+    <div class="status" id="status">Loading…</div>
+    <p class="status"><kbd>←</kbd> <kbd>→</kbd> change the seed · drag to turn · wheel to zoom</p>
+  </aside>
+</main>
+<script type="module">
+  const $ = id => document.getElementById(id);
+  const viewer = $("viewer");
+  const index = await (await fetch("../../assets/index.json")).json();
+  const params = new URLSearchParams(location.search);
+
+  const weapons = Object.entries(index.weapons).sort((a, b) => a[1].displayName.localeCompare(b[1].displayName));
+  $("weapon").innerHTML = weapons.map(([k, w]) => `<option value="${k}">${w.displayName}</option>`).join("");
+  $("weapon").value = params.get("weapon") ?? (index.weapons.weapon_ak47 ? "weapon_ak47" : weapons[0][0]);
+
+  function fillPaints() {
+    const weapon = $("weapon").value;
+    const paints = Object.entries(index.paints)
+      .filter(([, p]) => !p.weapons.length || p.weapons.includes(weapon))
+      .sort((a, b) => a[1].displayName.localeCompare(b[1].displayName));
+    $("paint").innerHTML = `<option value="">(no paint)</option>` + paints.map(([k, p]) => `<option value="${k}">${p.displayName}</option>`).join("");
+  }
+  fillPaints();
+  $("paint").value = params.get("paint") ?? (index.paints.aq_oiled ? "aq_oiled" : "");
+  if (params.has("seed")) $("seed").value = $("seedRange").value = params.get("seed");
+  if (params.has("wear")) $("wear").value = $("wearRange").value = params.get("wear");
+
+  function apply() {
+    viewer.setAttribute("weapon", $("weapon").value);
+    viewer.setAttribute("paint", $("paint").value);
+    viewer.setAttribute("seed", $("seed").value);
+    viewer.setAttribute("wear", $("wear").value);
+    history.replaceState(null, "", `?weapon=${$("weapon").value}&paint=${$("paint").value}&seed=${$("seed").value}&wear=${$("wear").value}`);
+  }
+  const pair = (a, b) => {
+    $(a).addEventListener("input", () => { $(b).value = $(a).value; apply(); });
+    $(b).addEventListener("input", () => { $(a).value = $(b).value; apply(); });
+  };
+  pair("seed", "seedRange");
+  pair("wear", "wearRange");
+  const step = d => { $("seed").value = $("seedRange").value = Math.min(1000, Math.max(0, +$("seed").value + d)); apply(); };
+  $("prev").onclick = () => step(-1);
+  $("next").onclick = () => step(1);
+  addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (e.key === "ArrowLeft") step(-1);
+    if (e.key === "ArrowRight") step(1);
+  });
+  $("weapon").onchange = () => { fillPaints(); apply(); };
+  $("paint").onchange = apply;
+  $("debug").onchange = () => { viewer.engine.renderer.debug = +$("debug").value; viewer.engine.render(); };
+
+  viewer.addEventListener("skin-load", e => {
+    const d = e.detail, item = viewer.engine.item;
+    const rolled = item.parts.find(p => p.rolled)?.rolled ?? {};
+    const off = rolled.g_vPatternTexCoordOffset, rot = rolled.g_flPatternTexCoordRotation;
+    $("status").textContent = `${d.ms.toFixed(1)} ms · ${item.variant} model · ${viewer.engine.quality} quality` +
+      (off ? `\npattern offset (${off.map(v => v.toFixed(4)).join(", ")})` : "") +
+      (rot !== undefined ? `, rotation ${rot.toFixed(2)}°` : "");
+  });
+  viewer.addEventListener("skin-error", e => { $("status").textContent = `Error: ${e.detail.message}`; });
+  apply();
+</script>
+</body>
+</html>

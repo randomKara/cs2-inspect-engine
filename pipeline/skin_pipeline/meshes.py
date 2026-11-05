@@ -1,0 +1,123 @@
+"""Converts the .glb files exported by Source2Viewer-CLI into the engine's compact meshes.
+
+The engine only needs positions, normals, tangents, the first UV set and indices. Normals
+and tangents are stored as normalised bytes (KHR_mesh_quantization), which halves the file
+size with no visible difference. The output stays a regular .glb that any glTF viewer opens.
+"""
+
+import json
+import struct
+
+import numpy as np
+
+_COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+
+def read_glb(path):
+    """Returns (json, binary chunk) of a .glb file."""
+    with open(path, "rb") as f:
+        data = f.read()
+    magic, _version, _length = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF":
+        raise ValueError(f"{path} is not a .glb file")
+    json_len, _ = struct.unpack_from("<I4s", data, 12)
+    doc = json.loads(data[20:20 + json_len])
+    bin_offset = 20 + json_len
+    bin_len, _ = struct.unpack_from("<I4s", data, bin_offset)
+    return doc, data[bin_offset + 8:bin_offset + 8 + bin_len]
+
+
+def accessor(doc, binary, index):
+    acc = doc["accessors"][index]
+    view = doc["bufferViews"][acc["bufferView"]]
+    dtype = np.dtype(_COMPONENT[acc["componentType"]])
+    comps = _COUNT[acc["type"]]
+    start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+    stride = view.get("byteStride", dtype.itemsize * comps)
+    rows = np.frombuffer(binary, dtype=np.uint8, count=stride * (acc["count"] - 1) + dtype.itemsize * comps, offset=start)
+    rows = np.lib.stride_tricks.as_strided(rows, shape=(acc["count"], dtype.itemsize * comps), strides=(stride, 1))
+    return np.ascontiguousarray(rows).view(dtype).reshape(acc["count"], comps)
+
+
+def model_primitives(path):
+    """Reads every primitive of every mesh: [{mesh, positions, normals, tangents, uvs, indices}]."""
+    doc, binary = read_glb(path)
+    out = []
+    for mesh in doc["meshes"]:
+        for prim in mesh["primitives"]:
+            a = prim["attributes"]
+            out.append({
+                "mesh": mesh["name"].rsplit(".", 1)[-1],
+                "positions": accessor(doc, binary, a["POSITION"]).astype(np.float32),
+                "normals": accessor(doc, binary, a["NORMAL"]).astype(np.float32),
+                "tangents": accessor(doc, binary, a["TANGENT"]).astype(np.float32),
+                "uvs": accessor(doc, binary, a["TEXCOORD_0"]).astype(np.float32),
+                "indices": accessor(doc, binary, prim["indices"]).reshape(-1).astype(np.uint32),
+            })
+    return out
+
+
+def _snorm8(v):
+    return np.clip(np.round(v * 127), -127, 127).astype(np.int8)
+
+
+def write_glb(path, primitives):
+    """Writes primitives as one glTF mesh. Each primitive: arrays + "material" (name) and "role"."""
+    chunks, views, accessors, prims = [], [], [], []
+    offset = 0
+
+    def add(array, target, gltf_type, component, normalized=False, minmax=False, stride=None):
+        nonlocal offset
+        raw = np.ascontiguousarray(array).tobytes()
+        pad = (-len(raw)) % 4
+        views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(raw), "target": target})
+        if stride:
+            views[-1]["byteStride"] = stride
+        acc = {"bufferView": len(views) - 1, "componentType": component, "count": len(array), "type": gltf_type}
+        if normalized:
+            acc["normalized"] = True
+        if minmax:
+            acc["min"] = array.min(axis=0).tolist()
+            acc["max"] = array.max(axis=0).tolist()
+        accessors.append(acc)
+        chunks.append(raw + b"\0" * pad)
+        offset += len(raw) + pad
+        return len(accessors) - 1
+
+    materials = []
+    for p in primitives:
+        n = len(p["positions"])
+        # Vertex attributes must be 4-byte aligned: each 3-byte normal is padded to 4 bytes.
+        normals = np.zeros((n, 4), np.int8)
+        normals[:, :3] = _snorm8(p["normals"])
+        attrs = {
+            "POSITION": add(p["positions"], 34962, "VEC3", 5126, minmax=True),
+            "NORMAL": add(normals, 34962, "VEC3", 5120, normalized=True, stride=4),
+            "TANGENT": add(_snorm8(p["tangents"]), 34962, "VEC4", 5120, normalized=True),
+            "TEXCOORD_0": add(p["uvs"], 34962, "VEC2", 5126),
+        }
+        idx = p["indices"].astype(np.uint16 if n < 65536 else np.uint32)
+        indices = add(idx.reshape(-1, 1), 34963, "SCALAR", 5123 if idx.dtype == np.uint16 else 5125)
+        materials.append({"name": p["material"], "extras": {"role": p["role"]}})
+        prims.append({"attributes": attrs, "indices": indices, "material": len(materials) - 1})
+
+    doc = {
+        "asset": {"version": "2.0", "generator": "skin-engine pipeline"},
+        "extensionsUsed": ["KHR_mesh_quantization"],
+        "extensionsRequired": ["KHR_mesh_quantization"],
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": prims}],
+        "materials": materials,
+        "buffers": [{"byteLength": offset}],
+        "bufferViews": views,
+        "accessors": accessors,
+    }
+    body = json.dumps(doc, separators=(",", ":")).encode()
+    body += b" " * ((-len(body)) % 4)
+    binary = b"".join(chunks)
+    total = 12 + 8 + len(body) + 8 + len(binary)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total))
+        f.write(struct.pack("<I4s", len(body), b"JSON") + body)
+        f.write(struct.pack("<I4s", len(binary), b"BIN\0") + binary)

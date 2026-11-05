@@ -1,0 +1,128 @@
+"""Weapons, paint kits and which paint exists on which weapon, read from items_game.txt."""
+
+import re
+from dataclasses import dataclass, field
+
+from . import keyvalues
+
+
+@dataclass
+class Weapon:
+    defindex: int
+    name: str                 # weapon_ak47
+    display_name: str         # AK-47
+    model: str                # weapons/models/ak47/weapon_rif_ak47.vmdl
+    uv_scale: float           # paint_data UVScale (g_flUvScale1 of the legacy composite inputs)
+    weapon_length: float      # paint_data WeaponLength
+    camera_angles: list = None   # inventory icon camera (pitch, yaw, roll), degrees
+    camera_offset: list = None   # inventory icon camera offset
+
+
+@dataclass
+class PaintKit:
+    index: int
+    name: str                 # aq_oiled
+    display_name: str         # Case Hardened
+    legacy_model: bool        # use_legacy_model: painted on the CS:GO-era mesh
+    wear_min: float
+    wear_max: float
+    rarity: str = ""
+    weapons: list = field(default_factory=list)
+
+
+# Keys like "[aq_oiled]weapon_ak47" in item sets and loot lists say a paint exists on a weapon.
+_PAIR = re.compile(r"^\[([^\]]+)\](weapon_[a-z0-9_]+)$")
+
+
+def _number_list(text):
+    return [float(v) for v in text.split()] if text else None
+
+
+class Catalog:
+    def __init__(self, items_game_path, english_path):
+        self.game = keyvalues.load(items_game_path)["items_game"]
+        tokens = keyvalues.load(english_path)
+        tokens = next(iter(tokens.values()))["Tokens"]
+        self.tokens = {k.lower(): v for k, v in tokens.items()}
+        self.weapons = self._read_weapons()
+        self.paint_kits = self._read_paint_kits()
+        self._link_pairs()
+
+    def text(self, token):
+        """Localized English string of a '#Token' (falls back to the token itself)."""
+        return self.tokens.get(token.lstrip("#").lower(), token)
+
+    def _resolved(self, entry):
+        """An item merged with its prefab chain (an item's own keys win)."""
+        merged = {}
+        chain = [entry]
+        prefab = entry.get("prefab")
+        while prefab:
+            # "prefab" can list several space-separated prefabs; the first one carries the weapon data.
+            parent = self.game["prefabs"].get(prefab.split()[0])
+            if not parent:
+                break
+            chain.append(parent)
+            prefab = parent.get("prefab")
+        for part in reversed(chain):
+            for k, v in part.items():
+                if isinstance(v, dict) and isinstance(merged.get(k), dict):
+                    merged[k] = {**merged[k], **v}
+                else:
+                    merged[k] = v
+        return merged
+
+    def _read_weapons(self):
+        weapons = {}
+        for defindex, entry in self.game["items"].items():
+            if not defindex.isdigit() or not entry.get("name", "").startswith("weapon_"):
+                continue
+            item = self._resolved(entry)
+            paint = item.get("paint_data", {}).get("PaintableMaterial0")
+            if not paint or "model_player" not in item:
+                continue
+            image = item.get("inventory_image_data", {})
+            weapons[entry["name"]] = Weapon(
+                defindex=int(defindex),
+                name=entry["name"],
+                display_name=self.text(item.get("item_name", entry["name"])),
+                model=item["model_player"],
+                uv_scale=float(paint.get("UVScale", 1)),
+                weapon_length=float(paint.get("WeaponLength", 36)),
+                camera_angles=_number_list(image.get("camera_angles")),
+                camera_offset=_number_list(image.get("camera_offset")),
+            )
+        return weapons
+
+    def _read_paint_kits(self):
+        rarity = self.game.get("paint_kits_rarity", {})
+        kits = {}
+        for index, entry in self.game["paint_kits"].items():
+            if not index.isdigit() or int(index) == 0 or "name" not in entry:
+                continue
+            kits[entry["name"]] = PaintKit(
+                index=int(index),
+                name=entry["name"],
+                display_name=self.text(entry.get("description_tag", entry["name"])),
+                legacy_model=entry.get("use_legacy_model") == "1",
+                wear_min=float(entry.get("wear_remap_min", 0.06)),
+                wear_max=float(entry.get("wear_remap_max", 0.8)),
+                rarity=rarity.get(entry["name"], ""),
+            )
+        return kits
+
+    def _link_pairs(self):
+        def walk(node):
+            for key, value in node.items():
+                m = _PAIR.match(key)
+                if m:
+                    yield m.group(1), m.group(2)
+                if isinstance(value, dict):
+                    yield from walk(value)
+
+        pairs = set()
+        for section in ("item_sets", "client_loot_lists", "revolving_loot_lists"):
+            pairs.update(walk(self.game.get(section, {})))
+        for paint, weapon in sorted(pairs):
+            if paint in self.paint_kits and weapon in self.weapons:
+                self.paint_kits[paint].weapons.append(weapon)

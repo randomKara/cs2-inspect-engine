@@ -1,0 +1,167 @@
+/**
+ * <skin-viewer>: a web component that shows one CS2 weapon skin in 3D.
+ *
+ *   <script type="module" src="https://.../viewer/skin-viewer.js"></script>
+ *   <skin-viewer assets="https://.../assets/" weapon="weapon_ak47" paint="aq_oiled" seed="661" wear="0.15"></skin-viewer>
+ *
+ * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low").
+ * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom.
+ *
+ * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }), "skin-error" (detail: Error).
+ * Methods: snapshot(type = "image/webp", quality = 0.92) -> Promise<Blob>.
+ */
+
+import { SkinEngine } from "../render/engine.js";
+
+const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant"];
+
+class SkinViewer extends HTMLElement {
+  static observedAttributes = ["assets", "quality", ...ITEM_ATTRIBUTES];
+
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>
+      :host { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; touch-action: none; }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+      canvas:active { cursor: grabbing; }
+    </style><canvas part="canvas"></canvas>`;
+    this.canvas = root.querySelector("canvas");
+    this.engine = null;
+    this.pending = null;
+  }
+
+  connectedCallback() {
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this);
+    this.attachControls();
+    this.update();
+  }
+
+  disconnectedCallback() {
+    this.resizeObserver?.disconnect();
+  }
+
+  attributeChangedCallback() {
+    if (this.isConnected) this.update();
+  }
+
+  get item() {
+    return {
+      weapon: this.getAttribute("weapon"),
+      paint: this.getAttribute("paint") || null,
+      seed: Number(this.getAttribute("seed") ?? 0),
+      wear: Number(this.getAttribute("wear") ?? 0),
+      variant: this.getAttribute("variant") || undefined,
+    };
+  }
+
+  /**
+   * Coalesces attribute changes: attributes set in the same task are applied together,
+   * at most one load is in flight, and the last request wins.
+   */
+  update() {
+    if (this.scheduled) return;
+    this.scheduled = true;
+    queueMicrotask(() => {
+      this.scheduled = false;
+      this.run();
+    });
+  }
+
+  run() {
+    if (this.pending) {
+      this.again = true;
+      return;
+    }
+    this.pending = this.apply().catch(error => {
+      this.dispatchEvent(new CustomEvent("skin-error", { detail: error }));
+      console.error(error);
+    }).finally(() => {
+      this.pending = null;
+      if (this.again) {
+        this.again = false;
+        this.run();
+      }
+    });
+  }
+
+  async apply() {
+    const item = this.item;
+    if (!item.weapon) return;
+    if (!this.engine) {
+      this.engine = await SkinEngine.create(this.canvas, {
+        assets: this.getAttribute("assets") ?? "assets/",
+        quality: this.getAttribute("quality") ?? "auto",
+        preserveDrawingBuffer: true,
+      });
+      this.resize();
+    }
+    const start = performance.now();
+    const loaded = this.engine.item;
+    const sameModel = loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant);
+    if (sameModel) await this.engine.setItem(item);
+    else await this.engine.load(item);
+    this.dispatchEvent(new CustomEvent("skin-load", { detail: { ...item, ms: performance.now() - start } }));
+  }
+
+  resize() {
+    if (!this.engine) return;
+    const rect = this.getBoundingClientRect();
+    this.engine.resize(rect.width, rect.height, Math.min(globalThis.devicePixelRatio || 1, 2));
+  }
+
+  attachControls() {
+    if (this.controlsAttached) return;
+    this.controlsAttached = true;
+    const pointers = new Map();
+    let pinch = 0;
+    const orbit = () => this.engine?.orbit;
+    const redraw = () => requestAnimationFrame(() => this.engine?.render());
+
+    this.canvas.addEventListener("pointerdown", e => {
+      this.canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    });
+    this.canvas.addEventListener("pointermove", e => {
+      const o = orbit();
+      const last = pointers.get(e.pointerId);
+      if (!o || !last) return;
+      if (pointers.size === 1) {
+        o.yaw -= (e.clientX - last[0]) * 0.008;
+        o.pitch = Math.max(-1.4, Math.min(1.4, o.pitch + (e.clientY - last[1]) * 0.008));
+      }
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) o.distance *= pinch / d;
+        pinch = d;
+      }
+      redraw();
+    });
+    const release = e => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = 0;
+    };
+    this.canvas.addEventListener("pointerup", release);
+    this.canvas.addEventListener("pointercancel", release);
+    this.canvas.addEventListener("wheel", e => {
+      const o = orbit();
+      if (!o) return;
+      e.preventDefault();
+      o.distance *= Math.exp(e.deltaY * 0.001);
+      redraw();
+    }, { passive: false });
+  }
+
+  /** The current view as an image. */
+  snapshot(type = "image/webp", quality = 0.92) {
+    this.engine?.render();
+    return new Promise(resolve => this.canvas.toBlob(resolve, type, quality));
+  }
+}
+
+if (!customElements.get("skin-viewer")) customElements.define("skin-viewer", SkinViewer);
+
+export { SkinViewer };

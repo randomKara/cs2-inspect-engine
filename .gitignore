@@ -1,0 +1,8 @@
+# Files derived from the game (Valve): never committed, rebuilt by pipeline/
+assets/
+work/
+tests/golden/*.png
+tests/golden/*.webp
+*.vpk
+node_modules/
+__pycache__/

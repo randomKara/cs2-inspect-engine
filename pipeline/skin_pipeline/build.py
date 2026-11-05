@@ -1,0 +1,201 @@
+"""Builds the engine's asset folder from a CS2 install.
+
+    assets/
+      index.json            weapons and paints, with display names
+      weapons/<name>.json   mesh and materials of each model variant
+      paints/<name>.json    paint recipe
+      meshes/<hash>.glb     compact meshes
+      textures/<hash>-<size>.webp
+      shaders/              composite shaders (see `shaders` step)
+
+All game paths in the output are kept for reference; every texture reference also carries
+the URL of its WebP file. See docs/data-format.md.
+"""
+
+import glob
+import hashlib
+import json
+import os
+import shutil
+import time
+
+from . import materials, meshes, vrf, weapons
+from .catalog import Catalog
+from .paints import PaintReader
+from .textures import TextureStore
+
+FORMAT_VERSION = 1
+
+
+class Build:
+    def __init__(self, game_dir, work_dir, out_dir, max_texture=2048, log=print):
+        self.vpk = os.path.join(game_dir, "game/csgo/pak01_dir.vpk")
+        self.work = work_dir
+        self.raw = os.path.join(work_dir, "raw")
+        self.out = out_dir
+        self.log = log
+        self.textures = TextureStore(self.vpk, work_dir, out_dir, max_size=max_texture)
+        self.materials = {}
+
+    # -- extraction -------------------------------------------------------------------------
+
+    def extract_text(self):
+        """items_game, English strings and every paint composite material (small text files)."""
+        if not os.path.exists(os.path.join(self.raw, "scripts/items/items_game.txt")):
+            self.log("extracting items_game.txt and English strings")
+            vrf.extract(self.vpk, self.raw, ["scripts/items/items_game.txt", "resource/csgo_english.txt"], decompile=False)
+        if not glob.glob(os.path.join(self.raw, "weapons/paints/**/*.vcompmat"), recursive=True):
+            self.log("extracting paint composite materials")
+            vrf.extract(self.vpk, self.raw, ["weapons/paints/"], extensions=["vcompmat_c"])
+
+    def load_materials(self, paths):
+        todo = [p for p in set(paths) if p not in self.materials]
+        if todo:
+            self.materials.update(materials.read_compiled(self.vpk, todo))
+        missing = [p for p in todo if p not in self.materials]
+        if missing:
+            raise FileNotFoundError(f"materials not found in the VPK: {missing[:5]}")
+
+    # -- paints -----------------------------------------------------------------------------
+
+    def paint_files(self):
+        """paint name -> .vcompmat resource path."""
+        out = {}
+        for path in glob.glob(os.path.join(self.raw, "weapons/paints/**/*.vcompmat"), recursive=True):
+            name = os.path.basename(path)[:-len(".vcompmat")]
+            if not name.startswith("_"):
+                out[name] = os.path.relpath(path, self.raw)
+        return out
+
+    def build_paints(self, catalog, names):
+        reader = PaintReader(self.raw, lambda p: self.materials[p])
+        files = self.paint_files()
+        kits = [catalog.paint_kits[n] for n in names if n in files]
+        self.load_materials([m for k in kits for m in reader.specific_materials(files[k.name])])
+        out = {}
+        for kit in kits:
+            try:
+                recipe = reader.recipe(files[kit.name])
+            except (ValueError, KeyError) as e:
+                self.log(f"  paint {kit.name} skipped: {e}")
+                continue
+            out[kit.name] = {
+                "name": kit.name, "index": kit.index, "displayName": kit.display_name,
+                "legacyModel": kit.legacy_model, "wear": [kit.wear_min, kit.wear_max],
+                "rarity": kit.rarity, "weapons": kit.weapons,
+                "style": recipe["containers"]["paint"]["values"].get("F_PAINT_STYLE", 0),
+                "composite": files[kit.name], "recipe": recipe,
+            }
+        return out
+
+    # -- weapons ----------------------------------------------------------------------------
+
+    def build_weapons(self, catalog, names):
+        models = {catalog.weapons[n].model for n in names}
+        todo = [m + "_c" for m in models if not os.path.exists(weapons.glb_path(os.path.join(self.work, "models"), m))]
+        if todo:
+            self.log(f"exporting {len(todo)} models")
+            vrf.export_glb(self.vpk, todo, os.path.join(self.work, "models"))
+        render = {n: weapons.materials_of(self.vpk, catalog.weapons[n].model) for n in names}
+        self.load_materials([m for ms in render.values() for m in ms])
+        self.load_materials([self.materials[m].attributes["composite_inputs"]
+                             for ms in render.values() for m in ms if "composite_inputs" in self.materials[m].attributes])
+        os.makedirs(os.path.join(self.out, "meshes"), exist_ok=True)
+        out = {}
+        for name in names:
+            w = catalog.weapons[name]
+            glb = weapons.glb_path(os.path.join(self.work, "models"), w.model)
+            variants = weapons.build_variants(self.vpk, w, glb, self.materials)
+            models_out = {}
+            for variant, data in variants.items():
+                tmp = os.path.join(self.work, "mesh.tmp.glb")
+                meshes.write_glb(tmp, data["primitives"])
+                digest = hashlib.sha1(open(tmp, "rb").read()).hexdigest()[:16]
+                mesh = f"meshes/{digest}.glb"
+                shutil.move(tmp, os.path.join(self.out, mesh))
+                models_out[variant] = {"mesh": mesh, "parts": data["parts"]}
+            out[name] = {
+                "name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model,
+                "paintData": {"uvScale": w.uv_scale, "weaponLength": w.weapon_length},
+                "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
+                "models": models_out,
+            }
+        return out
+
+    # -- textures ---------------------------------------------------------------------------
+
+    @staticmethod
+    def texture_refs(node, found):
+        if isinstance(node, dict):
+            if "texture" in node and isinstance(node["texture"], str):
+                found.add(node["texture"])
+            for v in node.values():
+                Build.texture_refs(v, found)
+        elif isinstance(node, list):
+            for v in node:
+                Build.texture_refs(v, found)
+        return found
+
+    def link_textures(self, node):
+        """Adds the WebP URLs to every {"texture": path} reference."""
+        if isinstance(node, dict):
+            if isinstance(node.get("texture"), str):
+                entry = self.textures.entry(node["texture"])
+                if entry:
+                    node.update(url=entry["files"]["full"], width=entry["width"], height=entry["height"])
+                    if "format" in entry:
+                        node["format"] = entry["format"]
+                    if "small" in entry["files"]:
+                        node["small"] = entry["files"]["small"]
+            for v in node.values():
+                self.link_textures(v)
+        elif isinstance(node, list):
+            for v in node:
+                self.link_textures(v)
+
+    # -- main -------------------------------------------------------------------------------
+
+    def run(self, weapon_names=None, paint_names=None):
+        start = time.time()
+        self.extract_text()
+        catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"))
+        paint_names = paint_names or sorted(catalog.paint_kits)
+        weapon_names = weapon_names or sorted({w for n in paint_names for w in catalog.paint_kits[n].weapons} if paint_names else catalog.weapons)
+        self.log(f"{len(paint_names)} paints, {len(weapon_names)} weapons")
+
+        paints = self.build_paints(catalog, paint_names)
+        self.log(f"{len(paints)} paint recipes")
+        weapon_data = self.build_weapons(catalog, weapon_names)
+        self.log(f"{len(weapon_data)} weapons")
+
+        refs = self.texture_refs(paints, set()) | self.texture_refs(weapon_data, set())
+        self.log(f"converting {len(refs)} textures")
+        self.textures.convert(refs, log=self.log)
+        self.link_textures(paints)
+        self.link_textures(weapon_data)
+
+        for folder, items in (("paints", paints), ("weapons", weapon_data)):
+            os.makedirs(os.path.join(self.out, folder), exist_ok=True)
+            for name, data in items.items():
+                with open(os.path.join(self.out, folder, f"{name}.json"), "w") as f:
+                    json.dump(data, f, separators=(",", ":"))
+        self.write_index(catalog, paints, weapon_data)
+        self.log(f"done in {time.time() - start:.0f}s")
+
+    def write_index(self, catalog, paints, weapon_data):
+        """index.json lists everything built so far (it merges with an existing index)."""
+        path = os.path.join(self.out, "index.json")
+        index = {"version": FORMAT_VERSION, "weapons": {}, "paints": {}}
+        if os.path.exists(path):
+            with open(path) as f:
+                index.update({k: v for k, v in json.load(f).items() if k in ("weapons", "paints")})
+        for name, w in weapon_data.items():
+            index["weapons"][name] = {"defindex": w["defindex"], "displayName": w["displayName"],
+                                      "variants": sorted(w["models"])}
+        for name, p in paints.items():
+            index["paints"][name] = {"index": p["index"], "displayName": p["displayName"], "style": p["style"],
+                                     "legacyModel": p["legacyModel"], "wear": p["wear"], "rarity": p["rarity"],
+                                     "weapons": p["weapons"]}
+        index["version"] = FORMAT_VERSION
+        with open(path, "w") as f:
+            json.dump(index, f, separators=(",", ":"))

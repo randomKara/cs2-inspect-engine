@@ -1,0 +1,240 @@
+/**
+ * SkinEngine: loads a weapon and a paint, paints the textures on the GPU and draws the result.
+ *
+ *   const engine = await SkinEngine.create(canvas, { assets: "/assets/" });
+ *   await engine.load({ weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15 });
+ *   engine.setItem({ seed: 151 });   // re-paints on the GPU: no download, about a millisecond
+ *
+ * Loading is the only slow part (meshes and textures are fetched once and cached); a new
+ * seed or wear only re-runs the composite passes.
+ */
+
+import { runRecipe } from "../core/recipe.js";
+import { readsSrgb, shaderUniforms, staticCombo, staticComboId } from "../core/shader-values.js";
+import { Compositor } from "./composite.js";
+import { createContext, createHalfFloatTexture, createSampler, createTexture, solidTexture } from "./gl.js";
+import { uploadGlb } from "./glb.js";
+import { lookAt, multiply, perspective, vec3 } from "./math.js";
+import { WeaponRenderer } from "./weapon.js";
+
+/** Picks texture and composite sizes for the device. */
+function defaultQuality() {
+  const small = typeof matchMedia === "function" && matchMedia("(max-width: 800px)").matches;
+  const lowMemory = typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 4;
+  return small || lowMemory ? "low" : "high";
+}
+
+export class SkinEngine {
+  /**
+   * @param {HTMLCanvasElement|OffscreenCanvas} canvas
+   * @param {object} options
+   *   assets:  base URL of the asset folder (ends with "/")
+   *   quality: "high" (2048 composites) | "low" (1024 and small textures) | "auto"
+   *   sizeMode: "uvScale" | "length" (see core/shader-values.js)
+   *   preserveDrawingBuffer: keep the frame for screenshots
+   */
+  static async create(canvas, options = {}) {
+    const engine = new SkinEngine(canvas, options);
+    engine.shaderIndex = await engine.fetchJson("shaders/index.json");
+    engine.compositor = new Compositor(engine.gl, engine.shaderIndex, path => engine.fetchText(path));
+    return engine;
+  }
+
+  constructor(canvas, options) {
+    this.canvas = canvas;
+    this.assets = options.assets ?? "assets/";
+    this.quality = options.quality && options.quality !== "auto" ? options.quality : defaultQuality();
+    this.sizeMode = options.sizeMode ?? "uvScale";
+    this.gl = createContext(canvas, { preserveDrawingBuffer: !!options.preserveDrawingBuffer });
+    this.renderer = new WeaponRenderer(this.gl);
+    this.cache = new Map();
+    this.textures = new Map();
+    this.defaults = {
+      white: solidTexture(this.gl, [1, 1, 1, 1]),
+      normal: solidTexture(this.gl, [0.5, 0.5, 0, 1]),
+    };
+    this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
+    this.orbit = { yaw: 0, pitch: 0, distance: 1, target: [0, 0, 0], fov: 0.5 };
+    this.item = null;
+  }
+
+  // -- loading ------------------------------------------------------------------------------
+
+  url(path) {
+    return new URL(path, new URL(this.assets, globalThis.location?.href ?? "http://localhost/")).href;
+  }
+
+  cached(key, load) {
+    if (!this.cache.has(key)) {
+      const promise = load();
+      promise.catch(() => this.cache.delete(key));
+      this.cache.set(key, promise);
+    }
+    return this.cache.get(key);
+  }
+
+  async fetchOk(path) {
+    const res = await fetch(this.url(path));
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return res;
+  }
+
+  fetchJson(path) { return this.cached(`json:${path}`, () => this.fetchOk(path).then(r => r.json())); }
+  fetchText(path) { return this.cached(`text:${path}`, () => this.fetchOk(path).then(r => r.text())); }
+
+  /** GL texture of a texture reference ({url, small}), decoded off the main thread. */
+  texture(ref, srgb) {
+    if (!ref?.url) return Promise.resolve(null);
+    const path = this.quality === "low" && ref.small ? ref.small : ref.url;
+    const key = `${path}:${srgb ? "srgb" : "linear"}`;
+    if (!this.textures.has(key)) {
+      const promise = ref.format === "rgb16f"
+        ? this.fetchOk(path).then(r => r.arrayBuffer()).then(buf => createHalfFloatTexture(this.gl, new Uint16Array(buf), ref.width, ref.height))
+        : this.fetchOk(path)
+        .then(r => r.blob())
+        .then(blob => createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" }))
+        .then(bitmap => {
+          const tex = createTexture(this.gl, bitmap, { srgb });
+          bitmap.close?.();
+          return tex;
+        });
+      promise.catch(() => this.textures.delete(key));
+      this.textures.set(key, promise);
+    }
+    return this.textures.get(key);
+  }
+
+  async mesh(path) {
+    return this.cached(`mesh:${path}`, async () => uploadGlb(this.gl, await (await this.fetchOk(path)).arrayBuffer()));
+  }
+
+  /**
+   * Loads and draws an item.
+   * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
+   */
+  async load({ weapon, paint, seed = 0, wear = 0, variant }) {
+    const [weaponData, paintData] = await Promise.all([
+      this.fetchJson(`weapons/${weapon}.json`),
+      paint ? this.fetchJson(`paints/${paint}.json`) : null,
+    ]);
+    const models = weaponData.models;
+    const chosen = variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
+    const model = models[chosen] ?? models.hd ?? Object.values(models)[0];
+    const primitives = await this.mesh(model.mesh);
+
+    const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, passes: [] }));
+    const first = this.item === null || this.item.weapon !== weapon;
+    this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts };
+    await this.prepare();
+    if (first) this.frame();
+    this.render();
+    return this.item;
+  }
+
+  /** Changes seed and/or wear of the loaded item (fast path). */
+  async setItem({ seed, wear } = {}) {
+    if (!this.item) return;
+    if (seed !== undefined) this.item.seed = seed;
+    if (wear !== undefined) this.item.wear = wear;
+    await this.prepare();
+    this.render();
+  }
+
+  /** Runs the paint recipe of each part and the composite passes. */
+  async prepare() {
+    const { paintData, parts, seed, wear } = this.item;
+    const style = paintData?.style ?? 0;
+    await Promise.all(parts.map(async part => {
+      const target = part.info.target;
+      if (part.info.role !== "paint" || !paintData) {
+        const [albedo, roughMetal, normal, occlusion] = await Promise.all([
+          this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
+          this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
+        ]);
+        part.textures = {
+          albedo: albedo ?? this.defaults.white, roughMetal: roughMetal ?? this.defaults.white,
+          normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
+        };
+        part.roughMetalSrgb = false;
+        return;
+      }
+
+      const model = { target, attributes: { composite_inputs: part.info.compositeInputs } };
+      const result = runRecipe(paintData.recipe, model, { seed, wear });
+      const cap = this.quality === "low" ? 1024 : 2048;
+      const rendered = {};
+      for (const pass of result.passes) {
+        const combo = staticCombo(pass.values, this.shaderIndex.combos);
+        const program = await this.compositor.program(String(staticComboId(combo, this.shaderIndex.combos)));
+        const names = program.textures.map(t => t.texture);
+        const loaded = await Promise.all(names.map(n => this.texture(pass.values[n], readsSrgb(n, style, this.shaderIndex.srgbTextures))));
+        const byName = Object.fromEntries(names.map((n, i) => [n, loaded[i] ?? (n === "g_tNormal" ? this.defaults.normal : this.defaults.white)]));
+        const uniforms = shaderUniforms(pass.values, this.shaderIndex.defaults, { sizeMode: this.sizeMode });
+        const size = Math.min(cap, pass.resolution || cap);
+        const rt = this.compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
+        this.compositor.draw(program, uniforms, n => byName[n], rt);
+        rendered[pass.target] = rt.texture;
+      }
+      const material = result.material;
+      const [normal, occlusion] = await Promise.all([
+        this.texture(material.g_tNormal ?? target.g_tNormal, false),
+        this.texture(target.g_tAmbientOcclusion, false),
+      ]);
+      part.textures = {
+        albedo: rendered.g_tColor ?? this.defaults.white,
+        roughMetal: rendered.g_tMetalness ?? this.defaults.white,
+        normal: normal ?? this.defaults.normal,
+        occlusion: occlusion ?? this.defaults.white,
+      };
+      part.roughMetalSrgb = true;
+      const pearl = material.g_flPearlescentScale;
+      part.pearlescentScale = Array.isArray(pearl) ? pearl[0] : pearl ?? 0;
+      part.rolled = result.rolled;
+    }));
+  }
+
+  // -- camera and drawing ---------------------------------------------------------------------
+
+  /** Frames the weapon from its side: the camera looks along the model's thinnest axis. */
+  frame() {
+    const bounds = this.item.parts.reduce((b, p) => ({
+      min: b.min.map((v, i) => Math.min(v, p.primitive.bounds.min[i])),
+      max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
+    }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+    const size = vec3.sub(bounds.max, bounds.min);
+    this.orbit.target = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
+    this.orbit.radius = vec3.length(size) / 2;
+    const thin = size.indexOf(Math.min(...size));
+    // yaw 0 looks along -z; turn so that the thinnest axis faces the camera.
+    this.orbit.yaw = thin === 0 ? Math.PI / 2 : 0;
+    this.orbit.pitch = 0.08;
+    this.orbit.distance = this.orbit.radius / Math.tan(this.orbit.fov / 2) * 0.8;
+  }
+
+  camera() {
+    const { yaw, pitch, distance, target, fov } = this.orbit;
+    const dir = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+    const position = vec3.add(target, vec3.scale(dir, distance));
+    const forward = vec3.normalize(dir);
+    const right = vec3.normalize(vec3.cross([0, 1, 0], forward));
+    const up = vec3.cross(forward, right);
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const radius = this.orbit.radius ?? 1;
+    const near = Math.max(0.01, distance - radius * 2);
+    const proj = perspective(aspect < 1 ? 2 * Math.atan(Math.tan(fov / 2) / aspect) : fov, aspect, near, distance + radius * 2);
+    return { viewProjection: multiply(proj, lookAt(position, target)), position, basis: [right, up, forward] };
+  }
+
+  render() {
+    if (!this.item) return;
+    const parts = this.item.parts.map(p => ({ ...p, sampler: this.meshSampler }));
+    this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
+  }
+
+  /** Resizes the drawing buffer to the canvas' CSS size (call on resize). */
+  resize(width, height, pixelRatio = 1) {
+    this.canvas.width = Math.max(1, Math.round(width * pixelRatio));
+    this.canvas.height = Math.max(1, Math.round(height * pixelRatio));
+    this.render();
+  }
+}
