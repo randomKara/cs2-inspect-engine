@@ -37,7 +37,7 @@ const GPU_ARGS = {
   swiftshader: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 };
 
-const STATIC = { "/viewer/": ROOT, "/render/": ROOT, "/core/": ROOT, "/examples/": ROOT, "/shot/": ROOT, "/assets/": ASSETS_DIR };
+const STATIC = { "/viewer/": ROOT, "/render/": ROOT, "/core/": ROOT, "/examples/": ROOT, "/preview/": ROOT, "/shot/": ROOT, "/assets/": ASSETS_DIR };
 const TYPES = {
   ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".webp": "image/webp",
   ".glb": "model/gltf-binary", ".frag": "text/plain", ".f16": "application/octet-stream", ".css": "text/css",
@@ -177,10 +177,14 @@ async function serveStatic(req, res, path) {
   if (!prefix) return send(res, 404, "not found", "text/plain");
   const base = STATIC[prefix];
   const relative = prefix === "/assets/" ? path.slice(prefix.length) : path.slice(1);
-  const file = normalize(join(base, decodeURIComponent(relative)));
+  let file = normalize(join(base, decodeURIComponent(relative)));
   if (!file.startsWith(base)) return send(res, 403, "forbidden", "text/plain");
   try {
-    const info = await stat(file);
+    let info = await stat(file);
+    if (info.isDirectory()) {
+      file = join(file, "index.html");
+      info = await stat(file);
+    }
     if (!info.isFile()) throw new Error("not a file");
     // Asset files are named by content: they can be cached forever. Code and indexes revalidate.
     const immutable = /\/(textures|meshes)\//.test(file);
@@ -206,7 +210,7 @@ async function main() {
     try {
       if (url.pathname === "/v1/shot") return await handleShot(req, res, url.searchParams, pool);
       if (url.pathname === "/v1/health") return send(res, 200, JSON.stringify({ ok: true, pages: pool.count }), "application/json");
-      if (url.pathname === "/") return send(res, 302, "", "text/plain", { Location: "/examples/explorer/" });
+      if (url.pathname === "/" || url.pathname === "/index.html") return send(res, 302, "", "text/plain", { Location: "/preview/" });
       return await serveStatic(req, res, url.pathname);
     } catch (e) {
       const status = e instanceof RangeError ? 400 : /HTTP 404|unknown weapon/.test(e.message) ? 404 : 500;

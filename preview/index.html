@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS2 Inspect Engine — Interactive 3D Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-dark: #0c0e12;
+    --bg-card: #14171f;
+    --bg-card-hover: #1a1e28;
+    --border: #232733;
+    --border-focus: #f59e0b;
+    --text-main: #f1f3f9;
+    --text-muted: #8b92a5;
+    --accent: #f59e0b;
+    --accent-glow: rgba(245, 158, 11, 0.25);
+    --cyan: #06b6d4;
+    --green: #10b981;
+    --purple: #a855f7;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg-dark);
+    color: var(--text-main);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+  }
+  header {
+    background: rgba(20, 23, 31, 0.85);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand-logo {
+    width: 32px;
+    height: 32px;
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 16px;
+    color: #000;
+    box-shadow: 0 0 16px var(--accent-glow);
+  }
+  .brand-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+  }
+  .brand-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .badge-health {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    border-radius: 20px;
+    font-size: 12px;
+    color: var(--green);
+    font-weight: 500;
+  }
+  .badge-health::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    background: var(--green);
+    border-radius: 50%;
+    box-shadow: 0 0 8px var(--green);
+  }
+  .btn-link {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    text-decoration: none;
+    font-weight: 500;
+    transition: all 0.2s;
+  }
+  .btn-link:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* Preset Bar */
+  .preset-bar {
+    background: #11141c;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .preset-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .preset-chip {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .preset-chip:hover {
+    border-color: var(--accent);
+    background: var(--bg-card-hover);
+    transform: translateY(-1px);
+  }
+
+  /* Layout */
+  .app-container {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    flex: 1;
+    height: calc(100vh - 105px);
+    overflow: hidden;
+  }
+  @media (max-width: 1024px) {
+    .app-container {
+      grid-template-columns: 1fr;
+      height: auto;
+      overflow: visible;
+    }
+  }
+
+  /* 3D Viewport */
+  .viewport-area {
+    position: relative;
+    background: radial-gradient(circle at 50% 45%, #1e2430 0%, #0d1016 75%);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+  }
+  skin-viewer {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  skin-viewer:active {
+    cursor: grabbing;
+  }
+
+  /* HUD Overlays */
+  .hud-top {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .hud-title {
+    font-size: 20px;
+    font-weight: 700;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.8);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .hud-subtitle {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-shadow: 0 1px 4px rgba(0,0,0,0.9);
+  }
+  .tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 4px;
+    text-shadow: none;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .tag-covert { background: rgba(235, 75, 75, 0.2); color: #eb4b4b; border: 1px solid rgba(235, 75, 75, 0.4); }
+  .tag-classified { background: rgba(211, 44, 230, 0.2); color: #d32ce6; border: 1px solid rgba(211, 44, 230, 0.4); }
+  .tag-wear { background: rgba(6, 182, 212, 0.15); color: var(--cyan); border: 1px solid rgba(6, 182, 212, 0.3); }
+
+  .hud-stats {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    background: rgba(15, 18, 25, 0.75);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.5;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .hud-stats strong { color: var(--text-main); }
+
+  /* Toolbar */
+  .viewport-toolbar {
+    position: absolute;
+    bottom: 16px;
+    right: 16px;
+    background: rgba(15, 18, 25, 0.85);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 10;
+  }
+  .tool-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-main);
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .tool-btn:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--border);
+    color: var(--accent);
+  }
+  .tool-btn svg { width: 18px; height: 18px; fill: currentColor; }
+
+  /* Sidebar Controls */
+  aside {
+    background: var(--bg-card);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+  }
+  .tabs {
+    display: flex;
+    background: #11141c;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 13px;
+    padding: 12px 6px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all 0.2s;
+  }
+  .tab-btn:hover {
+    color: var(--text-main);
+  }
+  .tab-btn.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    background: rgba(245, 158, 11, 0.05);
+  }
+
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: none;
+  }
+  .tab-content.active {
+    display: block;
+  }
+
+  /* Form Elements */
+  .form-group {
+    margin-bottom: 16px;
+  }
+  .form-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+  .form-val {
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  select, input[type=text], input[type=number] {
+    width: 100%;
+    background: #0f1218;
+    color: var(--text-main);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s;
+    font-family: inherit;
+  }
+  select:focus, input[type=text]:focus, input[type=number]:focus {
+    border-color: var(--accent);
+  }
+  input[type=range] {
+    width: 100%;
+    accent-color: var(--accent);
+    margin-top: 6px;
+    cursor: pointer;
+  }
+  .input-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .btn {
+    background: #1a1e28;
+    color: var(--text-main);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+    color: #000;
+    font-weight: 600;
+    border: none;
+    box-shadow: 0 2px 10px var(--accent-glow);
+  }
+  .btn-primary:hover {
+    filter: brightness(1.1);
+    color: #000;
+  }
+  .btn-icon {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  /* Category pills */
+  .cat-pills {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+    scrollbar-width: none;
+  }
+  .cat-pill {
+    background: #0f1218;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s;
+  }
+  .cat-pill.active {
+    background: var(--accent);
+    color: #000;
+    border-color: var(--accent);
+  }
+
+  /* Wear condition presets */
+  .wear-presets {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .wear-btn {
+    background: #0f1218;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 2px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.2s;
+  }
+  .wear-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-main);
+  }
+
+  /* Inspect link card */
+  .card-inspect {
+    background: #0f1218;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 12px;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .inspect-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .inspect-stat {
+    background: #141720;
+    border-radius: 6px;
+    padding: 6px 10px;
+    border: 1px solid rgba(255,255,255,0.03);
+  }
+  .inspect-stat .k { color: var(--text-muted); font-size: 11px; }
+  .inspect-stat .v { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text-main); font-weight: 600; }
+
+  /* 100-Seed Grid */
+  .grid-controls {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  #seedGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 8px;
+    max-height: 500px;
+    overflow-y: auto;
+    padding: 4px;
+  }
+  .seed-card {
+    background: #0f1218;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-align: center;
+  }
+  .seed-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+  }
+  .seed-card canvas {
+    width: 100%;
+    display: block;
+    background: #181c24;
+  }
+  .seed-card span {
+    display: block;
+    font-size: 11px;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--text-muted);
+    padding: 3px 0;
+  }
+
+  /* Screenshot API tester */
+  .shot-preview-img {
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #0f1218;
+    margin-top: 12px;
+    display: block;
+  }
+  .api-url-box {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    word-break: break-all;
+    color: var(--cyan);
+    margin-top: 8px;
+  }
+</style>
+<script type="module" src="../viewer/skin-viewer.js"></script>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-logo">CS</div>
+    <div>
+      <div class="brand-title">CS2 Inspect Engine</div>
+      <div class="brand-subtitle">Faithful WebGL2 Skin & Glove Rendering</div>
+    </div>
+  </div>
+  <div class="header-actions">
+    <div class="badge-health" id="healthBadge">Checking…</div>
+    <a href="https://github.com/randomKara/cs2-inspect-engine" target="_blank" class="btn-link">GitHub</a>
+  </div>
+</header>
+
+<div class="preset-bar">
+  <span class="preset-label">Quick Presets:</span>
+  <div class="preset-chip" data-weapon="weapon_ak47" data-paint="aq_oiled" data-seed="661" data-wear="0.15">
+    💎 AK-47 #661 Blue Gem
+  </div>
+  <div class="preset-chip" data-weapon="weapon_awp" data-paint="cu_medieval_dragon_awp" data-seed="42" data-wear="0.014">
+    🐲 AWP Dragon Lore (FN)
+  </div>
+  <div class="preset-chip" data-weapon="weapon_m4a1" data-paint="cu_m4a1_howling" data-seed="11" data-wear="0.038">
+    🔥 M4A4 Howl (FN)
+  </div>
+  <div class="preset-chip" data-weapon="weapon_knife_butterfly" data-paint="am_doppler_phase2" data-seed="102" data-wear="0.02">
+    🌌 Butterfly Doppler P2
+  </div>
+  <div class="preset-chip" data-weapon="sporty_gloves" data-paint="sporty_blue_pink" data-seed="133" data-wear="0.08">
+    🧤 Sport Gloves Vice
+  </div>
+  <div class="preset-chip" data-weapon="weapon_deagle" data-paint="cu_deag_printstream" data-seed="50" data-wear="0.05">
+    👑 Deagle Printstream
+  </div>
+  <div class="preset-chip" data-weapon="weapon_knife_karambit" data-paint="aq_oiled" data-seed="387" data-wear="0.10">
+    🗡️ Karambit Blue Gem
+  </div>
+</div>
+
+<div class="app-container">
+  <!-- 3D Canvas Viewport -->
+  <div class="viewport-area">
+    <div class="hud-top">
+      <div class="hud-title" id="hudTitle">Loading weapon…</div>
+      <div class="hud-subtitle">
+        <span class="tag tag-covert" id="hudRarity">Covert</span>
+        <span class="tag tag-wear" id="hudWear">Field-Tested (0.15)</span>
+      </div>
+    </div>
+
+    <skin-viewer id="viewer" assets="../assets/" weapon="weapon_ak47" paint="aq_oiled" seed="661" wear="0.15"></skin-viewer>
+
+    <div class="hud-stats" id="hudStats">
+      Loading engine & assets…
+    </div>
+
+    <div class="viewport-toolbar">
+      <button class="tool-btn" id="btnSnap" title="Download Canvas Snapshot (WebP)">
+        <svg viewBox="0 0 24 24"><path d="M4 4h3l2-2h6l2 2h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm8 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
+      </button>
+      <button class="tool-btn" id="btnResetView" title="Reset Camera View">
+        <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+      </button>
+      <button class="tool-btn" id="btnQuality" title="Toggle High/Low Quality">
+        <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 12H9.5v-2h-2v2H6V9h1.5v2h2V9H11v6zm7-1c0 .55-.45 1-1 1h-4V9h4c.55 0 1 .45 1 1v4zm-1.5-1.5v-1.5h-2v3h2v-1.5z"/></svg>
+      </button>
+      <button class="tool-btn" id="btnFullscreen" title="Toggle Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Sidebar Controls -->
+  <aside>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-custom">Custom</button>
+      <button class="tab-btn" data-tab="tab-inspect">Inspect Link</button>
+      <button class="tab-btn" data-tab="tab-grid">100 Seeds</button>
+      <button class="tab-btn" data-tab="tab-shot">API Shot</button>
+    </div>
+
+    <!-- TAB 1: Customizer -->
+    <div class="tab-content active" id="tab-custom">
+      <div class="cat-pills" id="catPills">
+        <button class="cat-pill active" data-cat="all">All</button>
+        <button class="cat-pill" data-cat="rifles">Rifles</button>
+        <button class="cat-pill" data-cat="pistols">Pistols</button>
+        <button class="cat-pill" data-cat="smgs">SMGs</button>
+        <button class="cat-pill" data-cat="heavy">Heavy</button>
+        <button class="cat-pill" data-cat="knives">Knives</button>
+        <button class="cat-pill" data-cat="gloves">Gloves</button>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="selWeapon">Weapon</label>
+        <select id="selWeapon"></select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="selVariant">Model Variant</label>
+        <select id="selVariant">
+          <option value="auto">Auto (Game Preferred)</option>
+          <option value="hd">HD (CS2 New Model)</option>
+          <option value="legacy">Legacy (CS:GO Model)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="selPaint">Paint Kit / Finish</label>
+        <select id="selPaint"></select>
+      </div>
+
+      <div class="form-group">
+        <div class="form-label">
+          <span>Pattern Seed</span>
+          <span class="form-val" id="seedVal">661</span>
+        </div>
+        <div class="input-row">
+          <button class="btn btn-icon" id="btnPrevSeed" title="Previous Seed">−</button>
+          <input type="number" id="numSeed" min="0" max="1000" value="661">
+          <button class="btn btn-icon" id="btnNextSeed" title="Next Seed">+</button>
+          <button class="btn btn-icon" id="btnRandSeed" title="Random Seed">🎲</button>
+        </div>
+        <input type="range" id="rangeSeed" min="0" max="1000" value="661">
+      </div>
+
+      <div class="form-group">
+        <div class="form-label">
+          <span>Wear (Float)</span>
+          <span class="form-val" id="wearVal">0.1500</span>
+        </div>
+        <div class="input-row">
+          <input type="number" id="numWear" min="0" max="1" step="0.001" value="0.15">
+        </div>
+        <input type="range" id="rangeWear" min="0" max="1" step="0.001" value="0.15">
+        <div class="wear-presets">
+          <button class="wear-btn" data-wear="0.01">FN 0.01</button>
+          <button class="wear-btn" data-wear="0.09">MW 0.09</button>
+          <button class="wear-btn" data-wear="0.20">FT 0.20</button>
+          <button class="wear-btn" data-wear="0.41">WW 0.41</button>
+          <button class="wear-btn" data-wear="0.75">BS 0.75</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="selDebug">Shader Render View</label>
+        <select id="selDebug">
+          <option value="0">PBR Studio Render</option>
+          <option value="1">Albedo (Color Pass)</option>
+          <option value="2">Roughness (Metalness Pass R)</option>
+          <option value="3">Metalness (Metalness Pass G)</option>
+          <option value="4">Decoded Normal Map</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- TAB 2: Inspect Link -->
+    <div class="tab-content" id="tab-inspect">
+      <div class="form-group">
+        <label class="form-label">CS2 Inspect Link</label>
+        <input type="text" id="inspectInput" placeholder="steam://rungame/730/... or HEX payload">
+        <button class="btn btn-primary" id="btnInspect" style="width: 100%; margin-top: 8px;">
+          Inspect & Render 3D
+        </button>
+      </div>
+
+      <div class="card-inspect" id="inspectResult" style="display: none;">
+        <strong style="color: var(--accent);">Decoded Item Data:</strong>
+        <div class="inspect-grid">
+          <div class="inspect-stat"><div class="k">Weapon</div><div class="v" id="decWeapon">-</div></div>
+          <div class="inspect-stat"><div class="k">Paint Kit</div><div class="v" id="decPaint">-</div></div>
+          <div class="inspect-stat"><div class="k">Seed</div><div class="v" id="decSeed">-</div></div>
+          <div class="inspect-stat"><div class="k">Wear Float</div><div class="v" id="decWear">-</div></div>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-top: 16px;">
+        <label class="form-label">Try Sample Inspect Links</label>
+        <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 6px;">
+          <button class="btn" id="sampleLink1" style="justify-content: flex-start; text-align: left;">
+            💎 AK-47 Case Hardened (#661 Blue Gem)
+          </button>
+          <button class="btn" id="sampleLink2" style="justify-content: flex-start; text-align: left;">
+            🐲 AWP Dragon Lore (0.014 FN)
+          </button>
+          <button class="btn" id="sampleLink3" style="justify-content: flex-start; text-align: left;">
+            🧤 Sport Gloves Vice (0.08 MW)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: 100 Seeds Matrix -->
+    <div class="tab-content" id="tab-grid">
+      <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+        Generates 100 seeds in <strong>~70 ms</strong> on GPU. Click any thumbnail to load that seed instantly.
+      </p>
+      <div class="grid-controls">
+        <button class="btn" id="btnGridPrev">−100</button>
+        <button class="btn btn-primary" id="btnGenerateGrid" style="flex: 1;">Generate Seeds 1–100</button>
+        <button class="btn" id="btnGridNext">+100</button>
+      </div>
+      <div id="seedGrid"></div>
+    </div>
+
+    <!-- TAB 4: Screenshot API (/v1/shot) -->
+    <div class="tab-content" id="tab-shot">
+      <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+        Test the server-side screenshot engine (Headless Chromium + Vulkan GPU).
+      </p>
+      <div class="form-group">
+        <label class="form-label">Format</label>
+        <select id="shotFormat">
+          <option value="webp">WebP (Fast, high quality)</option>
+          <option value="png">PNG (Lossless, transparent)</option>
+          <option value="jpeg">JPEG</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Resolution</label>
+        <select id="shotRes">
+          <option value="1280x720">1280 × 720 (Default)</option>
+          <option value="1920x1080">1920 × 1080 (Full HD)</option>
+          <option value="800x450">800 × 450 (Thumbnail)</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" id="btnCallShotApi" style="width: 100%;">
+        Request Server Screenshot
+      </button>
+
+      <div class="api-url-box" id="apiUrlBox">/v1/shot?weapon=weapon_ak47...</div>
+
+      <div id="shotResult" style="display: none; margin-top: 12px;">
+        <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); margin-bottom: 4px;">
+          <span id="shotStatus">Loaded</span>
+          <a id="shotDownload" href="#" target="_blank" style="color: var(--accent);">Open Image ↗</a>
+        </div>
+        <img class="shot-preview-img" id="shotImg" alt="Server render preview">
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script type="module">
+  import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
+
+  const $ = id => document.getElementById(id);
+  const viewer = $("viewer");
+  let indexData = null;
+  let activeQuality = "high";
+
+  // Check health endpoint
+  fetch("/v1/health")
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) {
+        $("healthBadge").textContent = `Online (${data.pages} page${data.pages > 1 ? "s" : ""})`;
+      }
+    })
+    .catch(() => {
+      $("healthBadge").textContent = "Local Client";
+      $("healthBadge").style.borderColor = "var(--border)";
+      $("healthBadge").style.color = "var(--text-muted)";
+    });
+
+  // Load catalog
+  async function initCatalog() {
+    indexData = await (await fetch("../assets/index.json")).json();
+    populateWeapons("all");
+    setupPresets();
+    applyCurrentItem();
+  }
+
+  // Categories helper
+  function weaponCategory(key, w) {
+    if (w.kind === "gloves" || key.includes("gloves") || key.includes("handwraps")) return "gloves";
+    if (key.includes("knife") || key.includes("bayonet")) return "knives";
+    if (["weapon_ak47", "weapon_m4a1", "weapon_m4a1_silencer", "weapon_awp", "weapon_aug", "weapon_famas", "weapon_galilar", "weapon_g3sg1", "weapon_scar20", "weapon_sg556", "weapon_ssg08"].includes(key)) return "rifles";
+    if (["weapon_deagle", "weapon_glock", "weapon_usp_silencer", "weapon_fiveseven", "weapon_cz75a", "weapon_elite", "weapon_hkp2000", "weapon_p250", "weapon_revolver", "weapon_tec9"].includes(key)) return "pistols";
+    if (["weapon_bizon", "weapon_mac10", "weapon_mp5sd", "weapon_mp7", "weapon_mp9", "weapon_p90", "weapon_ump45"].includes(key)) return "smgs";
+    if (["weapon_m249", "weapon_negev", "weapon_mag7", "weapon_nova", "weapon_sawedoff", "weapon_xm1014"].includes(key)) return "heavy";
+    return "other";
+  }
+
+  function populateWeapons(cat) {
+    const list = Object.entries(indexData.weapons).filter(([k, w]) => {
+      if (cat === "all") return true;
+      return weaponCategory(k, w) === cat;
+    }).sort((a, b) => a[1].displayName.localeCompare(b[1].displayName));
+
+    $("selWeapon").innerHTML = list.map(([k, w]) =>
+      `<option value="${k}">${w.displayName}</option>`
+    ).join("");
+
+    if (list.length > 0) {
+      if (!list.some(([k]) => k === $("selWeapon").value)) {
+        $("selWeapon").value = list[0][0];
+      }
+      populatePaints();
+    }
+  }
+
+  function populatePaints() {
+    const curWeapon = $("selWeapon").value;
+    const paints = Object.entries(indexData.paints)
+      .filter(([, p]) => !p.weapons.length || p.weapons.includes(curWeapon))
+      .sort((a, b) => a[1].displayName.localeCompare(b[1].displayName));
+
+    $("selPaint").innerHTML = `<option value="">(Vanilla / Default)</option>` +
+      paints.map(([k, p]) => `<option value="${k}">${p.displayName} [${p.rarity}]</option>`).join("");
+
+    if (paints.length > 0 && !paints.some(([k]) => k === $("selPaint").value)) {
+      $("selPaint").value = paints[0][0];
+    }
+  }
+
+  function applyCurrentItem() {
+    const w = $("selWeapon").value;
+    const p = $("selPaint").value;
+    const seed = $("numSeed").value;
+    const wear = $("numWear").value;
+    const variant = $("selVariant").value === "auto" ? "" : $("selVariant").value;
+
+    viewer.setAttribute("weapon", w);
+    if (p) viewer.setAttribute("paint", p); else viewer.removeAttribute("paint");
+    viewer.setAttribute("seed", seed);
+    viewer.setAttribute("wear", wear);
+    if (variant) viewer.setAttribute("variant", variant); else viewer.removeAttribute("variant");
+
+    updateLabels();
+    updateApiUrlBox();
+  }
+
+  function updateLabels() {
+    const wKey = $("selWeapon").value;
+    const pKey = $("selPaint").value;
+    const wObj = indexData?.weapons?.[wKey];
+    const pObj = indexData?.paints?.[pKey];
+
+    const wName = wObj?.displayName || wKey;
+    const pName = pObj?.displayName || "Vanilla";
+    $("hudTitle").textContent = `${wName} | ${pName}`;
+
+    const wear = parseFloat($("numWear").value);
+    let wearCond = "Factory New";
+    if (wear >= 0.45) wearCond = "Battle-Scarred";
+    else if (wear >= 0.38) wearCond = "Well-Worn";
+    else if (wear >= 0.15) wearCond = "Field-Tested";
+    else if (wear >= 0.07) wearCond = "Minimal Wear";
+
+    $("hudWear").textContent = `${wearCond} (${wear.toFixed(4)})`;
+    $("hudRarity").textContent = pObj?.rarity?.toUpperCase() || (wObj?.kind === "gloves" ? "EXTRAORDINARY" : "STANDARD");
+
+    $("seedVal").textContent = $("numSeed").value;
+    $("wearVal").textContent = wear.toFixed(4);
+  }
+
+  // Event wiring
+  $("selWeapon").onchange = () => { populatePaints(); applyCurrentItem(); };
+  $("selPaint").onchange = applyCurrentItem;
+  $("selVariant").onchange = applyCurrentItem;
+
+  // Seed controls
+  const syncSeed = val => {
+    const s = Math.min(1000, Math.max(0, parseInt(val, 10) || 0));
+    $("numSeed").value = $("rangeSeed").value = s;
+    applyCurrentItem();
+  };
+  $("numSeed").oninput = e => syncSeed(e.target.value);
+  $("rangeSeed").oninput = e => syncSeed(e.target.value);
+  $("btnPrevSeed").onclick = () => syncSeed(+$("numSeed").value - 1);
+  $("btnNextSeed").onclick = () => syncSeed(+$("numSeed").value + 1);
+  $("btnRandSeed").onclick = () => syncSeed(Math.floor(Math.random() * 1001));
+
+  // Wear controls
+  const syncWear = val => {
+    const w = Math.min(1, Math.max(0, parseFloat(val) || 0));
+    $("numWear").value = $("rangeWear").value = w;
+    applyCurrentItem();
+  };
+  $("numWear").oninput = e => syncWear(e.target.value);
+  $("rangeWear").oninput = e => syncWear(e.target.value);
+  document.querySelectorAll(".wear-btn").forEach(btn => {
+    btn.onclick = () => syncWear(btn.getAttribute("data-wear"));
+  });
+
+  // Debug views
+  $("selDebug").onchange = () => {
+    if (viewer.engine) {
+      viewer.engine.renderer.debug = parseInt($("selDebug").value, 10);
+      viewer.engine.render();
+    }
+  };
+
+  // Category pills
+  document.querySelectorAll(".cat-pill").forEach(p => {
+    p.onclick = () => {
+      document.querySelectorAll(".cat-pill").forEach(el => el.classList.remove("active"));
+      p.classList.add("active");
+      populateWeapons(p.getAttribute("data-cat"));
+      applyCurrentItem();
+    };
+  });
+
+  // Viewer Event HUD updates
+  viewer.addEventListener("skin-load", e => {
+    const d = e.detail, item = viewer.engine.item;
+    $("hudStats").innerHTML =
+      `Render: <strong>${d.ms.toFixed(1)} ms</strong> · ` +
+      `Quality: <strong>${viewer.engine.quality}</strong> (${viewer.engine.quality === "high" ? "2048px" : "1024px"}) · ` +
+      `Variant: <strong>${item.variant || "hd"}</strong>`;
+  });
+
+  viewer.addEventListener("skin-upgrade", () => {
+    $("hudStats").innerHTML += ` · <span style="color:var(--green)">Upgraded to HD</span>`;
+  });
+
+  // Toolbar Actions
+  $("btnSnap").onclick = async () => {
+    const blob = await viewer.snapshot("image/webp", 0.95);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${$("selWeapon").value}_${$("selPaint").value || "vanilla"}_seed${$("numSeed").value}.webp`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  $("btnResetView").onclick = () => {
+    if (viewer.engine) {
+      viewer.engine.setView({ yaw: 0, pitch: 0, zoom: 1 });
+      viewer.engine.render();
+    }
+  };
+
+  $("btnQuality").onclick = () => {
+    activeQuality = activeQuality === "high" ? "low" : "high";
+    viewer.setAttribute("quality", activeQuality);
+    $("hudStats").innerHTML += ` · <span style="color:var(--accent)">Switched to ${activeQuality}</span>`;
+  };
+
+  $("btnFullscreen").onclick = () => {
+    if (!document.fullscreenElement) {
+      viewer.requestFullscreen();
+    } else {
+      document.exitFullscreen();
+    }
+  };
+
+  // Presets Bar
+  function setupPresets() {
+    document.querySelectorAll(".preset-chip").forEach(chip => {
+      chip.onclick = () => {
+        const w = chip.getAttribute("data-weapon");
+        const p = chip.getAttribute("data-paint");
+        const s = chip.getAttribute("data-seed");
+        const wear = chip.getAttribute("data-wear");
+
+        $("selWeapon").value = w;
+        populatePaints();
+        $("selPaint").value = p;
+        $("numSeed").value = $("rangeSeed").value = s;
+        $("numWear").value = $("rangeWear").value = wear;
+        applyCurrentItem();
+      };
+    });
+  }
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
+      btn.classList.add("active");
+      $(btn.getAttribute("data-tab")).classList.add("active");
+    };
+  });
+
+  // TAB 2: Inspect Link Handling
+  function handleInspect(link) {
+    if (!link) return;
+    try {
+      const decoded = decodeInspectLink(link);
+      const item = itemFromInspect(decoded, indexData);
+
+      $("inspectResult").style.display = "block";
+      $("decWeapon").textContent = `${item.weapon} (#${decoded.defindex})`;
+      $("decPaint").textContent = `${item.paint || 'Vanilla'} (#${decoded.paintIndex})`;
+      $("decSeed").textContent = item.seed;
+      $("decWear").textContent = item.wear.toFixed(6);
+
+      $("selWeapon").value = item.weapon;
+      populatePaints();
+      $("selPaint").value = item.paint || "";
+      $("numSeed").value = $("rangeSeed").value = item.seed;
+      $("numWear").value = $("rangeWear").value = item.wear;
+      applyCurrentItem();
+    } catch (err) {
+      alert("Failed to decode inspect link: " + err.message);
+    }
+  }
+
+  $("btnInspect").onclick = () => handleInspect($("inspectInput").value.trim());
+
+  $("sampleLink1").onclick = () => {
+    const l = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20001807202C389AB3E6F003409505AD253230";
+    $("inspectInput").value = l;
+    handleInspect(l);
+  };
+  $("sampleLink2").onclick = () => {
+    const l = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%2000180920D80238C2C095E303402ADA1C5CCC";
+    $("inspectInput").value = l;
+    handleInspect(l);
+  };
+  $("sampleLink3").onclick = () => {
+    const l = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%200018A62720C04E388AAE8FED034085019F20916E";
+    $("inspectInput").value = l;
+    handleInspect(l);
+  };
+
+  // TAB 3: 100 Seeds Matrix
+  let currentGridBatch = 1;
+  async function generateSeedGrid(start) {
+    currentGridBatch = Math.max(0, Math.min(901, start));
+    const engine = viewer.engine;
+    if (!engine?.item) return;
+
+    const originalSeed = engine.item.seed;
+    const grid = $("seedGrid");
+    grid.innerHTML = "";
+
+    const t0 = performance.now();
+    for (let s = currentGridBatch; s < currentGridBatch + 100 && s <= 1000; s++) {
+      await engine.setItem({ seed: s });
+      const card = document.createElement("div");
+      card.className = "seed-card";
+      const thumb = document.createElement("canvas");
+      thumb.width = 160;
+      thumb.height = Math.round(160 * engine.canvas.height / engine.canvas.width);
+      thumb.getContext("2d").drawImage(engine.canvas, 0, 0, thumb.width, thumb.height);
+
+      const span = document.createElement("span");
+      span.textContent = `#${s}`;
+      card.append(thumb, span);
+
+      card.onclick = () => {
+        syncSeed(s);
+        document.querySelector('[data-tab="tab-custom"]').click();
+      };
+      grid.append(card);
+    }
+    await engine.setItem({ seed: originalSeed });
+    const elapsed = Math.round(performance.now() - t0);
+    $("btnGenerateGrid").textContent = `Rendered 100 Seeds in ${elapsed} ms`;
+  }
+
+  $("btnGenerateGrid").onclick = () => generateSeedGrid(currentGridBatch);
+  $("btnGridPrev").onclick = () => { currentGridBatch = Math.max(1, currentGridBatch - 100); generateSeedGrid(currentGridBatch); };
+  $("btnGridNext").onclick = () => { currentGridBatch = Math.min(901, currentGridBatch + 100); generateSeedGrid(currentGridBatch); };
+
+  // TAB 4: API Shot
+  function updateApiUrlBox() {
+    const w = $("selWeapon").value;
+    const p = $("selPaint").value;
+    const s = $("numSeed").value;
+    const wear = $("numWear").value;
+    const fmt = $("shotFormat")?.value || "webp";
+    const [width, height] = ($("shotRes")?.value || "1280x720").split("x");
+
+    const qs = new URLSearchParams({
+      weapon: w,
+      ...(p ? { paint: p } : {}),
+      seed: s,
+      wear: wear,
+      format: fmt,
+      width: width,
+      height: height,
+    });
+    const url = `/v1/shot?${qs.toString()}`;
+    if ($("apiUrlBox")) $("apiUrlBox").textContent = `GET ${url}`;
+    return url;
+  }
+
+  $("shotFormat").onchange = updateApiUrlBox;
+  $("shotRes").onchange = updateApiUrlBox;
+
+  $("btnCallShotApi").onclick = async () => {
+    const url = updateApiUrlBox();
+    $("shotResult").style.display = "block";
+    $("shotStatus").textContent = "Rendering on server…";
+    $("shotImg").style.opacity = "0.5";
+
+    const t0 = performance.now();
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const renderMs = res.headers.get("X-Render-Ms") || Math.round(performance.now() - t0);
+      const cache = res.headers.get("X-Cache") || "miss";
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+
+      $("shotImg").src = objUrl;
+      $("shotImg").style.opacity = "1";
+      $("shotStatus").textContent = `Done in ${renderMs} ms (${cache})`;
+      $("shotDownload").href = objUrl;
+    } catch (err) {
+      $("shotStatus").textContent = `Error: ${err.message}`;
+    }
+  };
+
+  // Keyboard navigation
+  addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (e.key === "ArrowLeft") syncSeed(+$("numSeed").value - 1);
+    if (e.key === "ArrowRight") syncSeed(+$("numSeed").value + 1);
+    if (e.key === " ") { e.preventDefault(); syncSeed(Math.floor(Math.random() * 1001)); }
+    if (e.key === "r" || e.key === "R") $("btnResetView").click();
+  });
+
+  initCatalog();
+</script>
+</body>
+</html>

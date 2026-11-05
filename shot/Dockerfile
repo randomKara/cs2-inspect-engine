@@ -10,6 +10,7 @@ COPY core core
 COPY render render
 COPY viewer viewer
 COPY examples examples
+COPY preview preview
 COPY shot/server.js shot/page.html shot/
 RUN mkdir /cache && chown pwuser /cache
 ENV ASSETS_DIR=/assets CACHE_DIR=/cache PORT=8080
