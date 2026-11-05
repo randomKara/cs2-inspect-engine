@@ -126,8 +126,17 @@ class SkinViewer extends HTMLElement {
     const start = performance.now();
     const loaded = this.engine.item;
     const sameModel = loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant);
-    if (sameModel) await this.engine.setItem(item);
-    else await this.engine.load(item);
+    if (sameModel) {
+      // Changes in quick succession (a slider being dragged) are painted as drafts; the last one
+      // is painted again in full once they stop.
+      const now = performance.now();
+      const draft = now - (this.lastChange ?? -Infinity) < 250;
+      this.lastChange = now;
+      clearTimeout(this.finalTimer);
+      if (draft) this.finalTimer = setTimeout(() => { this.lastChange = -Infinity; this.run(); }, 250);
+      await this.engine.setItem(item, { draft });
+      await this.engine.idle();  // the next repaint waits for the GPU: no backlog on slow GPUs
+    } else await this.engine.load(item);
     this.dispatchEvent(new CustomEvent("skin-load", { detail: { ...item, ms: performance.now() - start } }));
   }
 

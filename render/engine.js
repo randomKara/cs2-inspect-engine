@@ -189,6 +189,27 @@ export class SkinEngine {
     return this.item;
   }
 
+  /**
+   * Resolves once the GPU has finished the work sent so far (checked once per frame, without
+   * blocking). Waiting for it before sending the next repaint keeps the GPU's queue at one
+   * repaint: on a slow GPU, repaints get fewer instead of piling up and delaying the page.
+   */
+  idle() {
+    const gl = this.gl;
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) return Promise.resolve();
+    gl.flush();
+    return new Promise(resolve => {
+      const check = () => {
+        const status = gl.isContextLost() ? gl.ALREADY_SIGNALED : gl.clientWaitSync(fence, 0, 0);
+        if (status === gl.TIMEOUT_EXPIRED) return requestAnimationFrame(check);
+        gl.deleteSync(fence);
+        resolve();
+      };
+      requestAnimationFrame(check);
+    });
+  }
+
   /** Switches to the target quality in the background once the first version is shown. */
   async upgrade() {
     const item = this.item;
@@ -200,8 +221,14 @@ export class SkinEngine {
   }
 
   /** Changes seed and/or wear of the loaded item (fast path). */
-  async setItem({ seed, wear, stattrak } = {}) {
+  /**
+   * Changes seed, wear or StatTrak counter of the loaded item: a repaint, nothing to download.
+   * draft: paints at a lower resolution (a quarter of the GPU work), for changes made while
+   * dragging a slider; the last change is then repainted without it.
+   */
+  async setItem({ seed, wear, stattrak } = {}, { draft = false } = {}) {
     if (!this.item) return;
+    this.draft = draft;
     if (seed !== undefined) this.item.seed = seed;
     if (wear !== undefined) this.item.wear = wear;
     this.item.stattrak = statTrakValue(stattrak);
@@ -250,7 +277,7 @@ export class SkinEngine {
       const result = runRecipe(paintData.recipe, model, { seed, wear });
       const compositor = await this.compositor(paintData.compositeShader ?? "csgo_customweapon");
       const shaders = compositor.index;
-      const cap = this.quality === "low" ? 1024 : 2048;
+      const cap = this.quality === "low" || this.draft ? 1024 : 2048;
       const rendered = {};
       for (const pass of result.passes) {
         const combo = staticCombo(pass.values, shaders.combos);
@@ -433,7 +460,7 @@ export class SkinEngine {
     // module only on StatTrak items, its display showing the counter
     const stattrak = this.item.stattrak;
     const parts = this.item.parts
-      .filter(p => p.textures && (p.info.role !== "stattrak" || stattrak !== null))
+      .filter(p => p.textures?.albedo && (p.info.role !== "stattrak" || stattrak !== null))
       .map(p => ({ ...p, sampler: this.meshSampler, statTrak: p.info.target?.F_STATTRAK ? stattrak : -1 }));
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
