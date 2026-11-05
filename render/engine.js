@@ -30,7 +30,9 @@ function defaultQuality() {
  * brightness, hue shift, saturation, masked by g_tTintMask) and the color tint. Parameters the
  * material computes from the item's pattern ("dynamic", e.g. the hue of a charm) are evaluated
  * with $KeychainSeed = pattern / 100000.
- * @returns {{ enabled: boolean, hue: number, saturation: number, contrast: number, brightness: number, tint: number[] }}
+ * Also F_GLITTER's parameters (glitter: intensity, scale, rainbow spread and balance; intensity 0 = off),
+ * roughness contrast / brightness and metalness range (roughMetal), pearlescence and iridescence.
+ * @returns {object}
  */
 function colorAdjustments(target, dynamic = {}, seed = 0) {
   const values = { ...target };
@@ -46,6 +48,16 @@ function colorAdjustments(target, dynamic = {}, seed = 0) {
     contrast: first(values.g_fContrast, 1),
     brightness: first(values.g_fBrightness, 1),
     tint,
+    glitter: first(values.F_GLITTER, 0) === 1
+      ? [first(values.g_fGlitterIntensity, 1), first(values.g_fGlitterScale, 1) * first(values.g_flUvScale1, 1),
+        first(values.g_fGlitterRainbowSpread, 0), first(values.g_fGlitterRainbowBalance, 0)]
+      : [0, 1, 0, 0],
+    roughMetal: [first(values.g_fTextureRoughnessContrast, 1), first(values.g_fTextureRoughnessBrightness, 1),
+      ...(Array.isArray(values.g_vMetalnessRemapRange) ? values.g_vMetalnessRemapRange.slice(0, 2) : [0, 1])],
+    pearlescentScale: first(values.g_flPearlescentScale, 0),
+    iridescence: first(values.F_IRIDESCENCE, 0) === 1
+      ? [first(values.g_flIridescentStrength, 1), first(values.g_flIridescentScale, 1), first(values.g_flIridescentHueShift, 0.5)]
+      : [0, 0, 0],
   };
 }
 
@@ -192,20 +204,23 @@ export class SkinEngine {
     await Promise.all(parts.map(async part => {
       const target = part.info.target;
       if (part.info.role !== "paint" || !paintData) {
-        const [albedo, roughMetal, normal, occlusion, tintMask] = await Promise.all([
+        const [albedo, roughMetal, normal, occlusion, tintMask, glitter] = await Promise.all([
           this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
           this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
-          this.texture(target.g_tTintMask, false),
+          this.texture(target.g_tTintMask, false), this.texture(target.g_tGlitterNormal, false),
         ]);
         if (!current()) return;
         part.textures = {
           albedo: albedo ?? this.defaults.white, roughMetal: roughMetal ?? this.defaults.white,
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
-          tintMask: tintMask ?? this.defaults.white,
+          tintMask: tintMask ?? this.defaults.white, glitter: glitter ?? this.defaults.normal,
         };
         part.roughMetalSrgb = false;
-        part.layout = part.info.shader?.startsWith("csgo_character") ? 1 : 0;
+        const shader = part.info.shader ?? "";
+        part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : 0;
         part.adjustments = colorAdjustments(target, part.info.dynamic, seed);
+        part.pearlescentScale = part.adjustments.pearlescentScale;
+        part.iridescence = part.adjustments.iridescence;
         return;
       }
 

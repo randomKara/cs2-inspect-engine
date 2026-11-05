@@ -6,7 +6,8 @@ import re
 from . import meshes, vrf
 
 # Values of the weapon's render material the engine uses. Everything else (stickers...) is dropped.
-RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask")
+RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask",
+                   "g_tGlitterNormal")
 
 _MODEL_TOKENS = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"|m_boneName = \"([^\"]+)\"|(m_bones = )")
 
@@ -67,6 +68,7 @@ def build_variants(vpk, weapon, glb_path, materials):
         variant = "legacy" if "legacy" in prim["mesh"] else "hd"
         material = materials[material_path]
         inputs_path = material.attributes.get("composite_inputs")
+        inputs_path = inputs_path if isinstance(inputs_path, str) else None
         painted = bool(inputs_path) or material.attributes.get("composite_target") == "true"
         role = "paint" if painted else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
         part = {"material": material_path, "role": role, "shader": material.shader.removesuffix(".vfx"),

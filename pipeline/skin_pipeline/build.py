@@ -106,7 +106,8 @@ class Build:
         render = {n: [m for m in ms if m] for n, ms in render.items()}
         self.load_materials([m for ms in render.values() for m in ms], strict=False)
         self.load_materials([self.materials[m].attributes["composite_inputs"] for ms in render.values() for m in ms
-                             if m in self.materials and "composite_inputs" in self.materials[m].attributes], strict=False)
+                             if m in self.materials and isinstance(self.materials[m].attributes.get("composite_inputs"), str)],
+                            strict=False)
         os.makedirs(os.path.join(self.out, "meshes"), exist_ok=True)
         out = {}
         for name in names:

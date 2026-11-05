@@ -49,7 +49,11 @@ uniform sampler2D tTintMask;   // csgo_weapon color adjustments mask (r)
 uniform bool uAdjust;          // F_ENABLE_ADJUSTMENTS
 uniform vec4 uAdjustments;     // hue shift (radians), saturation, contrast, brightness
 uniform vec3 uColorTint;       // g_vColorTint, linear
-uniform int uLayout;           // 0: csgo_weapon textures, 1: csgo_character textures
+uniform sampler2D tGlitter;    // g_tGlitterNormal: flake normals (rg, hemi-octahedral) and coverage (a)
+uniform vec4 uGlitter;         // intensity (0 = off), scale (with g_flUvScale1), rainbow spread, rainbow balance
+uniform int uLayout;           // 0: weapon paint composites, 1: csgo_character textures,
+                               // 2: a csgo_weapon material used directly (charms, unpainted parts)
+uniform vec4 uRoughMetal;      // layout 2: roughness contrast and brightness, metalness remap range
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
@@ -191,14 +195,19 @@ vec3 iridescent(vec3 f0, vec3 n, vec3 v, vec3 lightDir, float mask) {
 // csgo_weapon's color adjustments (F_ENABLE_ADJUSTMENTS), as in the game's shader: contrast
 // and brightness, a hue rotation around the grey axis (weighted by saturation), saturation,
 // all masked by the tint mask.
-vec3 adjustColor(vec3 color, float mask) {
-  vec3 c = clamp(mix(vec3(0.5), color, uAdjustments.z) * uAdjustments.w, 0.0, 1.0);
+// Rotation of a color around the grey axis, weighted by its saturation (the game's hue shift).
+vec3 rotateHue(vec3 c, float angle) {
   float peak = max(c.r, max(c.g, c.b));
   float saturation = peak == 0.0 ? 0.0 : (peak - min(c.r, min(c.g, c.b))) / peak;
   vec3 k = vec3(0.57735);
-  float cs = cos(uAdjustments.x), sn = sin(uAdjustments.x);
+  float cs = cos(angle), sn = sin(angle);
   vec3 rotated = c * cs + cross(k, c) * sn + k * dot(k, c) * (1.0 - cs);
-  vec3 hued = mix(vec3(dot(c, LUMA)), rotated, pow(saturation, 0.125));
+  return mix(vec3(dot(c, LUMA)), rotated, pow(saturation, 0.125));
+}
+
+vec3 adjustColor(vec3 color, float mask) {
+  vec3 c = clamp(mix(vec3(0.5), color, uAdjustments.z) * uAdjustments.w, 0.0, 1.0);
+  vec3 hued = rotateHue(c, uAdjustments.x);
   vec3 adjusted = clamp(mix(vec3(dot(hued, LUMA)), hued, uAdjustments.y), 0.0, 1.0);
   return mix(color, adjusted, mask);
 }
@@ -219,8 +228,14 @@ void main() {
   if (uRoughMetalSrgb) rm.rgb = linearToSrgb(rm.rgb);
   vec3 encodedNormal = texture(tNormal, vUv).rgb;
   if (uNormalSrgb) encodedNormal = linearToSrgb(encodedNormal);
-  float roughness = clamp(uLayout == 1 ? encodedNormal.b : rm.r, 0.03, 1.0);
-  float metalness = clamp(rm.g, 0.0, 1.0);
+  float roughness = uLayout == 1 ? encodedNormal.b : rm.r;
+  float metalness = rm.g;
+  if (uLayout == 2) {  // csgo_weapon: g_fTextureRoughnessContrast / Brightness, g_vMetalnessRemapRange
+    roughness = clamp(((roughness - 0.5) * uRoughMetal.x + 0.5) * uRoughMetal.y, 0.0, 1.0);
+    metalness = mix(uRoughMetal.z, uRoughMetal.w, metalness);
+  }
+  roughness = clamp(roughness, 0.03, 1.0);
+  metalness = clamp(metalness, 0.0, 1.0);
   float cloth = uLayout == 1 ? rm.b : 0.0;
   float occlusion = texture(tOcclusion, vUv).r;
   if (uOcclusionSrgb) occlusion = linearToSrgb(vec3(occlusion)).r;
@@ -234,6 +249,38 @@ void main() {
   if (!gl_FrontFacing) { n = -n; ng = -ng; }
 
   if (uLayout == 0) albedo = pearlescent(albedo, uPearlescentScale * rm.a, clamp(dot(n, v), 0.0, 1.0));
+  // csgo_weapon's own pearlescence: a hue rotation by scale * (1 - N.V) radians, masked by rm.b
+  if (uLayout == 2 && uPearlescentScale != 0.0) albedo = rotateHue(albedo, uPearlescentScale * (1.0 - dot(v, ng)) * rm.b);
+
+  // Glitter (csgo_weapon F_GLITTER), ported from the game's shader: flakes from a normal texture,
+  // masked by the metalness map's blue channel, a rainbow sparkle added to the diffuse light.
+  vec3 sparkle = vec3(0.0);
+  float glitterMask = uGlitter.x > 0.0 ? rm.b : 0.0;
+  float strength = glitterMask * min(1.0, uGlitter.x);
+  if (strength > 0.0) {
+    vec2 guv = vUv * 1.75 * uGlitter.y;
+    vec4 flake = texture(tGlitter, guv);
+    float fa = flake.x + flake.y - 1.0039216, fb = flake.x - flake.y;
+    vec3 fn = normalize(vec3(fa, fb, 1.0 - abs(fa) - abs(fb)));
+    vec3 weighted = fn * fn.z;
+    vec3 fnt = weighted + nt;
+    vec3 flakeNormal = normalize(t * fnt.x + b * fnt.y + ng * fnt.z);
+    float spread = uGlitter.z, balance = uGlitter.w;
+    vec3 s = sin(reflect(v, flakeNormal) * mix(12.0, 5.6, spread));
+    float threshold = mix(0.99, 0.8, spread);
+    float inv = 1.0 / (1.0 - threshold);
+    vec3 above = max(vec3(0.0), s - threshold) * inv;
+    vec3 below = max(vec3(0.0), -s - threshold) * inv;
+    vec3 rainbow = vec3(pow(dot(clamp(-s, 0.0, 1.0), LUMA), 4.0))
+      + vec3(dot(clamp(vec3(0.15) - s, 0.0, 1.0), LUMA) * max(0.0, balance))
+      + (above + pow(above.yzx + below * max(0.0, -balance), vec3(4.0 - 3.5 * max(0.0, spread)))) * 4.0 * max(0.0, 1.0 - balance);
+    sparkle = (rainbow * 0.05 + rainbow * normalize(max(vec3(0.0003), albedo)) * 1.06 * 0.95)
+      * flake.w * dot(v, n) * uGlitter.x * glitterMask;
+    float k = strength * flake.w * abs(1.0 - weighted.z);
+    roughness *= 1.0 - k * 0.25;
+    albedo *= mix(1.0 + k * 2.5, 1.0, smoothstep(0.0, 0.8, dot(albedo, LUMA)));
+    metalness = max(metalness, k * 0.5 * strength);
+  }
   vec3 f0 = mix(vec3(0.04), albedo, metalness);
   if (uIridescence.x > 0.0) f0 = iridescent(f0, ng, v, uLightAxis[0], rm.b);
   // Cloth (csgo_character): where cloth is set, the specular color becomes sqrt(albedo) * sheen
@@ -242,10 +289,11 @@ void main() {
   vec3 diffuseColor = albedo * (1.0 - metalness);
 
   vec3 color = vec3(0.0);
+  vec3 diffuseLight = vec3(0.0);
   for (int i = 0; i < 6; i++) {
     vec3 amp = uLight[i].rgb;
     float sharp = uLight[i].a;
-    color += diffuseColor / PI * amp * sgIrradiance(uLightAxis[i], sharp, n);
+    diffuseLight += amp * sgIrradiance(uLightAxis[i], sharp, n) / PI;
     color += amp * sgSpecular(uLightAxis[i], sharp, n, v, roughness, f0) * (1.0 - cloth);
     if (cloth > 0.0) color += cloth * amp * sheen(uLightAxis[i], sharp, n, v, roughness, sheenColor);
   }
@@ -256,7 +304,8 @@ void main() {
   color += envSpecular * (1.0 - cloth);
   // cloth under the environment: Charlie's directional albedo is about 0.1-0.2 for usual roughness
   if (cloth > 0.0) color += cloth * sheenColor * environment(toCamera * n, 1.0) * 0.15;
-  color += diffuseColor * environment(toCamera * n, 1.0) * uEnvDiffuse;
+  diffuseLight += environment(toCamera * n, 1.0) * uEnvDiffuse;
+  color += (diffuseColor + sparkle) * diffuseLight;
   color *= mix(1.0, occlusion, 0.8);
 
   if (uDebug == 1) color = albedo;
@@ -337,12 +386,12 @@ export class WeaponRenderer {
     gl.uniform3fv(uniforms.uLightAxis.location, axes);
     gl.uniform4fv(uniforms.uLight.location, lights);
 
-    const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4 };
+    const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
 
     for (const part of parts) {
       const t = part.textures;
-      [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo].forEach((tex, unit) => {
+      [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo, t.glitter ?? t.normal].forEach((tex, unit) => {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.bindSampler(unit, part.sampler);
@@ -356,12 +405,14 @@ export class WeaponRenderer {
       setUniform(gl, uniforms.uAdjust, adjust?.enabled ?? false);
       setUniform(gl, uniforms.uAdjustments, adjust ? [adjust.hue, adjust.saturation, adjust.contrast, adjust.brightness] : [0, 1, 1, 1]);
       setUniform(gl, uniforms.uColorTint, adjust?.tint ?? [1, 1, 1]);
+      setUniform(gl, uniforms.uGlitter, adjust?.glitter ?? [0, 1, 0, 0]);
+      setUniform(gl, uniforms.uRoughMetal, adjust?.roughMetal ?? [1, 1, 0, 1]);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     }
     gl.bindVertexArray(null);
-    for (let unit = 0; unit < 5; unit++) gl.bindSampler(unit, null);
+    for (let unit = 0; unit < 6; unit++) gl.bindSampler(unit, null);
   }
 }
