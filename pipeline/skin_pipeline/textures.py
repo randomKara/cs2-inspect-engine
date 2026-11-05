@@ -18,6 +18,9 @@ from PIL import Image
 from . import vrf
 
 LOSSY_QUALITY = 90
+# Part of every file name: bump it when the encoding changes, so that clients holding the old
+# files (served as immutable) fetch the new ones. 2: channels resized separately.
+ENCODING_VERSION = b"2"
 FLOAT_MAX_SIZE = 512  # float maps (position maps of the spray styles) are smooth: 512 is plenty
 
 
@@ -52,7 +55,7 @@ def write_texture(png, out_dir, max_size, small_size):
     if png.endswith(".exr"):
         return _write_float(png, out_dir)
     image = Image.open(png).convert("RGBA")
-    digest = hashlib.sha1(image.tobytes()).hexdigest()[:16]
+    digest = hashlib.sha1(ENCODING_VERSION + image.tobytes()).hexdigest()[:16]
     entry = {"width": image.width, "height": image.height, "files": {}}
     for label, size in (("full", max_size), ("small", small_size)):
         if label == "small" and max(image.size) <= small_size:
