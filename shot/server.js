@@ -4,7 +4,8 @@
  *   GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&seed=661&wear=0.15     -> image
  *   GET /v1/shot?inspect=<inspect link>                                   -> image
  *       optional: width, height (default 1280x720), format (webp | png | jpeg), quality (0..1),
- *       yaw, pitch (degrees, relative to the side view), zoom, background (hex, e.g. 111317)
+ *       yaw, pitch (degrees, relative to the side view), zoom, span (view width in model units:
+ *       fixed framing for every weapon), background (hex, e.g. 111317)
  *   GET /v1/health                                                        -> { ok, pages, cached }
  *   GET /viewer/..., /render/..., /core/..., /examples/..., /assets/...   -> static files (CORS open)
  *
@@ -110,6 +111,7 @@ function shotParams(query) {
     width, height, type: FORMATS[format], quality: num("quality", 0.92, 0, 1), background,
     yaw: num("yaw", 0, -360, 360), pitch: num("pitch", 0, -90, 90), zoom: num("zoom", 1, 0.2, 5),
   };
+  if (query.has("span")) params.span = num("span", 1, 0.05, 20);
   if (query.get("inspect")) return { ...params, inspect: query.get("inspect") };
   const weapon = query.get("weapon");
   if (!weapon || !/^[a-z0-9_]+$/.test(weapon)) throw new RangeError("weapon (e.g. weapon_ak47) or inspect is required");

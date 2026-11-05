@@ -32,7 +32,6 @@ export class SkinEngine {
    *   quality: "high" (2048 composites) | "low" (1024 and small textures) | "auto"
    *   progressive: show a "low" version first, then upgrade to the target quality (default true)
    *   onUpgrade: called when the upgraded version is on screen
-   *   sizeMode: "uvScale" | "length" (see core/shader-values.js)
    *   preserveDrawingBuffer: keep the frame for screenshots
    */
   static async create(canvas, options = {}) {
@@ -49,7 +48,6 @@ export class SkinEngine {
     this.quality = options.progressive === false ? this.targetQuality : "low";
     this.onUpgrade = options.onUpgrade ?? null;
     this.prepareToken = 0;
-    this.sizeMode = options.sizeMode ?? "uvScale";
     this.gl = createContext(canvas, { preserveDrawingBuffer: !!options.preserveDrawingBuffer });
     this.renderer = new WeaponRenderer(this.gl);
     this.cache = new Map();
@@ -187,7 +185,7 @@ export class SkinEngine {
         const names = program.textures.map(t => t.texture);
         const loaded = await Promise.all(names.map(n => this.texture(pass.values[n], readsSrgb(n, style, this.shaderIndex.srgbTextures))));
         const byName = Object.fromEntries(names.map((n, i) => [n, loaded[i] ?? (n === "g_tNormal" ? this.defaults.normal : this.defaults.white)]));
-        const uniforms = shaderUniforms(pass.values, this.shaderIndex.defaults, { sizeMode: this.sizeMode });
+        const uniforms = shaderUniforms(pass.values, this.shaderIndex.defaults);
         if (!current()) return;
         const size = Math.min(cap, pass.resolution || cap);
         const rt = this.compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
@@ -271,11 +269,17 @@ export class SkinEngine {
    * Sets the view relative to the default side framing: yaw and pitch in degrees,
    * zoom > 1 moves closer. Used by the screenshot service for repeatable angles.
    */
-  setView({ yaw = 0, pitch = 0, zoom = 1 } = {}) {
+  setView({ yaw = 0, pitch = 0, zoom = 1, span } = {}) {
     this.frame();
     this.orbit.yaw += (yaw * Math.PI) / 180;
     this.orbit.pitch = Math.max(-1.5, Math.min(1.5, this.orbit.pitch + (pitch * Math.PI) / 180));
     this.fit();
+    if (span) {
+      // Fixed framing: the view is `span` model units wide whatever the weapon, like the game's
+      // inspect camera (a pistol then looks smaller than a rifle).
+      const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+      this.orbit.distance = span / 2 / (Math.tan(this.verticalFov() / 2) * aspect);
+    }
     this.orbit.distance /= zoom;
   }
 

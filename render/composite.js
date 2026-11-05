@@ -4,18 +4,19 @@
  * The pixel shaders are the game's own csgo_customweapon combos, converted to WebGL2 by the
  * pipeline (assets/shaders/<combo id>.frag). The vertex shader below is a port of the
  * game's: it draws the unit UV square and computes the pattern, wear, grunge and overlay
- * coordinates once per vertex.
+ * coordinates once per vertex. Its uniforms are prefixed vs_: the game's vertex and pixel
+ * shaders compute the same transforms with different weapon scales (core/shader-values.js).
  */
 
 import { compileProgram, createRenderTarget, createSampler, setUniform } from "./gl.js";
 
 const VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec2 aUv;
-uniform vec4 g_vPatternTexCoordXform0, g_vPatternTexCoordXform1;
-uniform vec4 g_vWearTexCoordXform0, g_vWearTexCoordXform1;
-uniform vec4 g_vGrungeTexCoordXform0, g_vGrungeTexCoordXform1;
-uniform vec4 g_vOverlayTexCoordXform0, g_vOverlayTexCoordXform1;
-uniform int g_bOverlayUsesPatternUVs, g_bOverlayUsesUniqueUVs;
+uniform vec4 vs_g_vPatternTexCoordXform0, vs_g_vPatternTexCoordXform1;
+uniform vec4 vs_g_vWearTexCoordXform0, vs_g_vWearTexCoordXform1;
+uniform vec4 vs_g_vGrungeTexCoordXform0, vs_g_vGrungeTexCoordXform1;
+uniform vec4 vs_g_vOverlayTexCoordXform0, vs_g_vOverlayTexCoordXform1;
+uniform int vs_g_bOverlayUsesPatternUVs, vs_g_bOverlayUsesUniqueUVs;
 out vec4 input_0;
 out vec4 input_1;
 out vec4 input_2;
@@ -26,15 +27,15 @@ vec2 xform(vec2 uv, vec4 row0, vec4 row1) {
 }
 
 void main() {
-  vec2 pattern = xform(aUv, g_vPatternTexCoordXform0, g_vPatternTexCoordXform1);
+  vec2 pattern = xform(aUv, vs_g_vPatternTexCoordXform0, vs_g_vPatternTexCoordXform1);
   vec2 overlay = aUv;
-  if (g_bOverlayUsesPatternUVs != 0) {
-    overlay = g_bOverlayUsesUniqueUVs != 0 ? xform(aUv, g_vOverlayTexCoordXform0, g_vOverlayTexCoordXform1) : pattern;
+  if (vs_g_bOverlayUsesPatternUVs != 0) {
+    overlay = vs_g_bOverlayUsesUniqueUVs != 0 ? xform(aUv, vs_g_vOverlayTexCoordXform0, vs_g_vOverlayTexCoordXform1) : pattern;
   }
   input_0 = vec4(1.0);  // vertex color: white
   input_1 = vec4(aUv, pattern);
-  input_2 = vec4(xform(aUv, g_vWearTexCoordXform0, g_vWearTexCoordXform1),
-                 xform(aUv, g_vGrungeTexCoordXform0, g_vGrungeTexCoordXform1));
+  input_2 = vec4(xform(aUv, vs_g_vWearTexCoordXform0, vs_g_vWearTexCoordXform1),
+                 xform(aUv, vs_g_vGrungeTexCoordXform0, vs_g_vGrungeTexCoordXform1));
   input_3 = overlay;
   gl_Position = vec4(aUv * 2.0 - 1.0, 0.0, 1.0);
 }

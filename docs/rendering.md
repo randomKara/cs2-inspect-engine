@@ -54,10 +54,13 @@ texture is rotated around the centre of the scaled square and offset
 grunge and overlay use the same expression, each with its own scale, rotation and offset.
 
 The scale is multiplied by the weapon's size factor unless `g_bIgnoreWeaponSizeScale` is
-set. The compiled shader carries two variants of every transform: `g_flUvScale1`, and
-`g_flWeaponLength1 / 36`. The engine uses `g_flUvScale1` (option `sizeMode: "length"`
-selects the other). On the legacy AK-47 this matches ChainSkins' viewer to 1e-5, for the
-pattern, wear and grunge alike.
+set. The compiled shader carries two variants of every transform, and they belong to the two
+stages: the **vertex shader** (styles mapped on the UVs: the pattern coordinates are computed
+per vertex) uses `g_flUvScale1`; the **pixel shader** (styles projected from the position map:
+spray paint, anodized airbrushed, halftones) uses `g_flWeaponLength1 / 36`. Checked against
+CS2 captures: AK-47 | Case Hardened (UV) and UMP-45 | Moonrise (projected) only match this
+way. In the engine the vertex shader's uniforms are prefixed `vs_`, since WebGL links both
+stages' uniforms by name.
 
 > The weapon size also scales **wear and grunge**, not only the pattern. The first
 > prototype missed this.
@@ -137,4 +140,4 @@ calibration needs shots from the inspect view itself: see [golden/](../golden/RE
 | Weapon render (lighting, pearlescence) | approximation, tuned against Steam icons (game renders) |
 | Pattern sRGB reads | from the per-style declarations of the shader reconstruction: linear for styles 1, 2, 4, 5 and `S_USE_ALL_MASKS`, sRGB for patina age |
 | Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
-| `g_flUvScale1` vs `g_flWeaponLength1 / 36` | `g_flUvScale1` confirmed on the legacy AK-47 only |
+| `g_flUvScale1` (vertex shader) vs `g_flWeaponLength1 / 36` (pixel shader) | checked against CS2 captures |

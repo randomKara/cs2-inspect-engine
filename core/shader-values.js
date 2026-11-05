@@ -23,9 +23,11 @@ const vec = (v, n) => {
 const num = v => Number((Array.isArray(v) ? v[0] : v) ?? 0);
 
 /**
- * How the weapon's size scales the pattern. The compiled shader has two variants of
- * every texture transform: g_flUvScale1, or g_flWeaponLength1 / 36. "uvScale" is the one
- * that matches the game on the legacy AK-47 (see docs/rendering.md).
+ * How the weapon's size scales a texture. The compiled shader has two variants of every
+ * texture transform, one per stage: the vertex shader (UV-mapped styles: the pattern follows
+ * the UVs) scales by g_flUvScale1, the pixel shader (styles projected from the position map:
+ * spray paint, anodized airbrushed, halftones) by g_flWeaponLength1 / 36. Both checked against
+ * CS2 captures: AK-47 | Case Hardened (UV) and UMP-45 | Moonrise (projected).
  */
 export const SIZE_MODES = {
   uvScale: v => num(v.g_flUvScale1 ?? 1),
@@ -44,10 +46,10 @@ function transform(v, prefix, { rotation = 0, sizeMode = "uvScale", scaleName, o
  * Uniform values for one pass.
  * @param {object} values   the pass values (runRecipe output)
  * @param {object} defaults shader parameter defaults: name -> number[]
- * @param {object} options  { sizeMode }
- * @returns {object} uniform name -> number | number[]
+ * @returns {object} uniform name -> number | number[]. Transforms for the vertex shader are
+ *   prefixed "vs_" (see SIZE_MODES); the unprefixed ones are the pixel shader's.
  */
-export function shaderUniforms(values, defaults, { sizeMode = "uvScale" } = {}) {
+export function shaderUniforms(values, defaults) {
   const v = values;
   const get = name => v[name] ?? defaults[name];
   const out = {};
@@ -77,14 +79,18 @@ export function shaderUniforms(values, defaults, { sizeMode = "uvScale" } = {}) 
 
   const merged = { ...defaults, ...v };
   const pair = (name, m) => { out[`${name}0`] = Array.from(m.subarray(0, 4)); out[`${name}1`] = Array.from(m.subarray(4, 8)); };
-  pair("g_vPatternTexCoordXform", transform(merged, "Pattern", { sizeMode }));
-  pair("g_vWearTexCoordXform", transform(merged, "Wear", { sizeMode }));
-  pair("g_vGrungeTexCoordXform", transform(merged, "Grunge", { sizeMode }));
-  pair("g_vOverlayTexCoordXform", transform(merged, "Overlay", { sizeMode }));
+  for (const [prefix, sizeMode] of [["vs_", "uvScale"], ["", "length"]]) {
+    pair(`${prefix}g_vPatternTexCoordXform`, transform(merged, "Pattern", { sizeMode }));
+    pair(`${prefix}g_vWearTexCoordXform`, transform(merged, "Wear", { sizeMode }));
+    pair(`${prefix}g_vGrungeTexCoordXform`, transform(merged, "Grunge", { sizeMode }));
+    pair(`${prefix}g_vOverlayTexCoordXform`, transform(merged, "Overlay", { sizeMode }));
+  }
   for (const k of ["A", "B", "C"]) {
     const rotation = num(merged[`g_flHalftoneRotationOffset${k}`]);
-    pair(`g_vPatternTexCoordXformHalftone${k}`, transform(merged, "Pattern", { sizeMode, rotation }));
+    pair(`g_vPatternTexCoordXformHalftone${k}`, transform(merged, "Pattern", { sizeMode: "length", rotation }));
   }
+  out.vs_g_bOverlayUsesPatternUVs = out.g_bOverlayUsesPatternUVs;
+  out.vs_g_bOverlayUsesUniqueUVs = num(get("g_bOverlayUsesUniqueUVs"));
   return out;
 }
 

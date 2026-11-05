@@ -7,12 +7,13 @@
 #
 # Optional: NAME (container name), NETWORK (a Docker network to join, e.g. the one of a reverse
 # proxy), CACHE_DIR (host folder for the screenshot cache), RESTART (e.g. unless-stopped),
-# PORT="" to publish no host port, DOCKER ("sudo docker").
+# RATE_PER_MINUTE (uncached renders per client IP, default 30), PORT="" to publish no host port,
+# DOCKER ("sudo docker").
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 ASSETS_DIR="$(cd "${ASSETS_DIR:-./assets}" && pwd)"
 PORT="${PORT-8080}"
-args=(-d --name "${NAME:-skin-engine-shot}" -v "$ASSETS_DIR:/assets:ro" -e PAGES="${PAGES:-2}")
+args=(-d --name "${NAME:-skin-engine-shot}" -v "$ASSETS_DIR:/assets:ro" -e PAGES="${PAGES:-2}" -e RATE_PER_MINUTE="${RATE_PER_MINUTE:-30}")
 [[ -n "$PORT" ]] && args+=(-p "127.0.0.1:$PORT:8080")
 [[ -n "${NETWORK:-}" ]] && args+=(--network "$NETWORK")
 [[ -n "${CACHE_DIR:-}" ]] && args+=(-v "$(mkdir -p "$CACHE_DIR" && cd "$CACHE_DIR" && pwd):/cache")

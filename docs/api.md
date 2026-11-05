@@ -58,7 +58,7 @@ engine.render();
 ```
 
 `create(canvas, options)` options: `assets`, `quality` (`auto` | `high` | `low`),
-`progressive` (default `true`), `onUpgrade(item)`, `sizeMode` (`uvScale` | `length`),
+`progressive` (default `true`), `onUpgrade(item)`,
 `preserveDrawingBuffer`.
 
 | Member | |
@@ -102,6 +102,7 @@ GET /v1/health
 | `quality` | 0.92 | lossy formats |
 | `yaw`, `pitch` | 0 | degrees, relative to the side view |
 | `zoom` | 1 | > 1 is closer |
+| `span` | | view width in model units (meters): same framing for every weapon, as the game's inspect view |
 | `background` | transparent | 6-digit hex color |
 
 Responses carry `X-Cache: hit | miss` and, for renders, `X-Render-Ms`. Errors are JSON

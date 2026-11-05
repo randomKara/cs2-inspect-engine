@@ -143,7 +143,7 @@ test("shader values: colors, levels and static combo", () => {
   const u = shaderUniforms(values, { g_flPaintRoughness: 0.6 });
   close(u.g_vColor1, [0.756863, 0.733333, 0.698039].map(srgbToLinear), 1e-9, "color");
   close(u.g_vMetallicPaintAlbedoLevels, [0.08, 1.3219, 1], 1e-4, "levels");
-  close(u.g_vPatternTexCoordXform0, [-0.14578, -0.53033, 0, 0.18016], 1e-4, "xform");
+  close(u.vs_g_vPatternTexCoordXform0, [-0.14578, -0.53033, 0, 0.18016], 1e-4, "vertex shader xform (g_flUvScale1)");
   assert.equal(u.bRoughnessMode, 1);
   assert.equal(u.g_flPaintRoughness, 0.6);
   const combos = [{ name: "S_PAINT_STYLE", min: 0, max: 8 }, { name: "S_OVERRIDE_NORMAL", min: 0, max: 1 }, { name: "S_SEPARATE_CHANNEL_INPUTS", min: 0, max: 1 }];
@@ -153,10 +153,18 @@ test("shader values: colors, levels and static combo", () => {
 });
 
 test("shader values: the weapon size scales wear and grunge too", () => {
-  const u = shaderUniforms({ g_flUvScale1: 0.5, g_flWearTexCoordScale: 1.7 }, {});
-  assert.ok(Math.abs(Math.hypot(u.g_vWearTexCoordXform0[0], u.g_vWearTexCoordXform0[1]) - 0.85) < 1e-6);
+  const scale = m => Math.hypot(m[0], m[1]);
+  const u = shaderUniforms({ g_flUvScale1: 0.5, g_flWeaponLength1: 18, g_flWearTexCoordScale: 1.7 }, {});
+  assert.ok(Math.abs(scale(u.vs_g_vWearTexCoordXform0) - 0.85) < 1e-6, "vertex shader: g_flUvScale1");
+  assert.ok(Math.abs(scale(u.g_vWearTexCoordXform0) - 0.85) < 1e-6, "pixel shader: g_flWeaponLength1 / 36");
   const ignored = shaderUniforms({ g_flUvScale1: 0.5, g_flWearTexCoordScale: 1.7, g_bIgnoreWeaponSizeScale: 1 }, {});
-  assert.ok(Math.abs(Math.hypot(ignored.g_vWearTexCoordXform0[0], ignored.g_vWearTexCoordXform0[1]) - 1.7) < 1e-6);
+  assert.ok(Math.abs(scale(ignored.vs_g_vWearTexCoordXform0) - 1.7) < 1e-6);
+});
+
+test("shader values: vertex and pixel shader transforms use different weapon scales", () => {
+  const u = shaderUniforms({ g_flUvScale1: 0.882, g_flWeaponLength1: 29.23, g_flPatternTexCoordScale: 1 }, {});
+  assert.ok(Math.abs(Math.hypot(...u.vs_g_vPatternTexCoordXform0.slice(0, 2)) - 0.88) < 1e-6);
+  assert.ok(Math.abs(Math.hypot(...u.g_vPatternTexCoordXform0.slice(0, 2)) - 0.81) < 1e-6);
 });
 
 test("inspect link: offline decoding of a masked link", () => {
