@@ -39,6 +39,9 @@ Changing `seed` or `wear` re-paints without loading anything. Attributes set tog
 | `snapshot(type = "image/webp", quality = 0.92)` | `Promise<Blob>` of the current view |
 | `engine` | the underlying `SkinEngine` |
 
+The explorer (`examples/explorer/`) also has a seed grid: it re-paints the loaded item for
+100 seeds and copies each frame into a thumbnail (about 70 ms for 100 seeds on a GTX 1060).
+
 The element is 16:9 by default; size it with CSS (`width`, `height`, `aspect-ratio`).
 Drag to turn, wheel or pinch to zoom.
 

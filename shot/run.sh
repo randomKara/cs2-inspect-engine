@@ -4,11 +4,19 @@
 # Without an NVIDIA GPU it falls back to SwiftShader (CPU rendering, slower).
 #
 #   ASSETS_DIR=./assets PORT=8080 ./shot/run.sh
+#
+# Optional: NAME (container name), NETWORK (a Docker network to join, e.g. the one of a reverse
+# proxy), CACHE_DIR (host folder for the screenshot cache), RESTART (e.g. unless-stopped),
+# PORT="" to publish no host port, DOCKER ("sudo docker").
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 ASSETS_DIR="$(cd "${ASSETS_DIR:-./assets}" && pwd)"
-PORT="${PORT:-8080}"
-args=(--rm -d --name "${NAME:-skin-engine-shot}" -p "127.0.0.1:$PORT:8080" -v "$ASSETS_DIR:/assets:ro" -e PAGES="${PAGES:-2}")
+PORT="${PORT-8080}"
+args=(-d --name "${NAME:-skin-engine-shot}" -v "$ASSETS_DIR:/assets:ro" -e PAGES="${PAGES:-2}")
+[[ -n "$PORT" ]] && args+=(-p "127.0.0.1:$PORT:8080")
+[[ -n "${NETWORK:-}" ]] && args+=(--network "$NETWORK")
+[[ -n "${CACHE_DIR:-}" ]] && args+=(-v "$(mkdir -p "$CACHE_DIR" && cd "$CACHE_DIR" && pwd):/cache")
+if [[ -n "${RESTART:-}" ]]; then args+=(--restart "$RESTART"); else args+=(--rm); fi
 
 if [[ -e /dev/nvidia0 ]]; then
   for dev in /dev/nvidia0 /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm; do
