@@ -29,27 +29,42 @@ and three wear values.
 
 ## Status
 
-Working on the test server (GTX 1060, driver 535):
+Working on the test server (GTX 1060, driver 535), first run on 2026-11-05:
 
-- headless X server with GPU acceleration: Vulkan renders and captures (checked with `vkcube`);
-- the image; the Steam bootstrap installs.
+- headless X server on the GPU (`xorg-headless.conf`), Steam client and CS2 in the
+  `skin-engine-cs2` container, signed in once with a QR code (Steam keeps the session);
+- `capture.py` hands inspect links made by `encodeInspectLink` to Steam, which forwards them to
+  the running game; the inspect view shows the item and the screen is grabbed (about 12 s per
+  item, resumable);
+- 200 captures of the 97 pattern-based skins listed in the CSPatterns guide (two seeds each),
+  compared side by side with the engine's renders.
 
-Blocked:
+What the captures fixed so far: inverted recipe conditions (`m_bPassWhenTrue`), the weapon scale
+per shader stage (`g_flUvScale1` vs `g_flWeaponLength1 / 36`), iridescence, the diffuse ambient.
 
-- **User namespaces.** The Steam client refuses to start without user namespaces (its
-  runtime uses bubblewrap). Docker's default seccomp profile forbids creating them, so the
-  container needs `--security-opt seccomp=unconfined` (or a profile that allows `unshare`
-  and `clone` with `CLONE_NEWUSER`), or Steam must run directly on the host. This lowers the
-  isolation of that container, so it is the operator's call.
-- **Login.** A Steam account that owns CS2 (free) must sign in once in the client; the
-  client then remembers it. Signing in with a QR code from the Steam mobile app avoids
-  typing a password: the rig can show the QR code as a screenshot.
-
-## Running it (once unblocked)
+## Running it
 
 ```bash
+# 1. X server on the GPU (host, as root)
 sudo Xorg :7 -config golden/xorg-headless.conf -noreset -nolisten tcp -novtswitch -sharevts vt7 &
+
+# 2. Steam + CS2 (the namespace option is needed by the Steam runtime; this container only)
 docker build -t skin-engine-cs2 golden
-# then run the container with: the GPU (see shot/run.sh), /tmp/.X11-unix/X7, DISPLAY=:7,
-# a persistent HOME for Steam, the CS2 install as a Steam library, and the namespace option above.
+docker run -d --name skin-cs2 -u $(id -u):$(id -g) --shm-size 2g \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  <GPU devices and driver libraries, as in shot/run.sh> \
+  -v /tmp/.X11-unix/X7:/tmp/.X11-unix/X7 -e DISPLAY=:7 -e HOME=/home/steam \
+  -v $STEAM_HOME:/home/steam -v "$CS2_DIR:/home/steam/.steam/debian-installation/steamapps/common/Counter-Strike Global Offensive" \
+  skin-engine-cs2 steam -cef-disable-gpu -cef-disable-gpu-compositing -no-browser-sandbox
+#    First run: sign in (screenshot the screen with `import -window root`, scan the QR code),
+#    copy the install's appmanifest_730.acf into $STEAM_HOME/.steam/debian-installation/steamapps/.
+docker exec -d skin-cs2 steam -applaunch 730 -novid -fullscreen -width 1920 -height 1080
+
+# 3. Captures: items.json = [{"name", "link"}], links from core/inspect.js encodeInspectLink
+docker exec skin-cs2 python3 /path/to/golden/capture.py items.json out_dir 9
 ```
+
+Notes: the CS2 window may open off-screen (`xdotool windowmove <id> 0 0`); close the news panel
+once. CS2 keeps the GPU busy: a screenshot service on the same GPU can lose its WebGL context
+(the service recovers by itself). Running CS2 on the acceptor 3 account likely takes over that
+account's game session while it runs.
