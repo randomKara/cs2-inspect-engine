@@ -19,6 +19,8 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aTangent;
 layout(location = 3) in vec2 aUv;
 uniform mat4 uViewProjection;
+uniform int uStatTrak;      // StatTrak display: the counter value (-1: not a display)
+uniform float uZBias;       // csgo_weapon g_flZBias: drawn slightly in front (the display on its module)
 out vec3 vPosition;
 out vec3 vNormal;
 out vec4 vTangent;
@@ -28,7 +30,19 @@ void main() {
   vNormal = aNormal;
   vTangent = aTangent;
   vUv = aUv;
+  // The StatTrak display, as the game's vertex shader: vertices with v < 0 belong to digit k
+  // (u's integer part - 1); the digit's u moves to its cell of the atlas (0: blank, 1 + d: digit d),
+  // leading zeros blank.
+  if (uStatTrak >= 0 && aUv.y < 0.0) {
+    float k = floor(aUv.x) - 1.0;
+    int digit = clamp(int(k), 0, 5);
+    int power = digit == 0 ? 100000 : digit == 1 ? 10000 : digit == 2 ? 1000 : digit == 3 ? 100 : digit == 4 ? 10 : 1;
+    int q = uStatTrak / power;
+    float cell = (q != 0 || digit == 5) ? 1.0 + float(q - (q / 10) * 10) : 0.0;
+    vUv.x = aUv.x - k * 0.0625 + cell * 0.0625;
+  }
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  gl_Position.z += uZBias * 0.01 * gl_Position.w;  // negative: towards the camera, as in the game
 }
 `;
 
@@ -54,6 +68,9 @@ uniform vec4 uGlitter;         // intensity (0 = off), scale (with g_flUvScale1)
 uniform int uLayout;           // 0: weapon paint composites, 1: csgo_character textures,
                                // 2: a csgo_weapon material used directly (charms, unpainted parts)
 uniform vec4 uRoughMetal;      // layout 2: roughness contrast and brightness, metalness remap range
+uniform sampler2D tSelfIllum;  // csgo_weapon self-illumination mask (r)
+uniform float uSelfIllum;      // its brightness (0 = off)
+uniform float uAlphaTest;      // alpha-test reference (0 = off)
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
@@ -222,7 +239,9 @@ vec3 pearlescent(vec3 albedo, float amount, float nDotV) {
 }
 
 void main() {
-  vec3 albedo = texture(tAlbedo, vUv).rgb * uColorTint;
+  vec4 albedoTexel = texture(tAlbedo, vUv);
+  if (uAlphaTest > 0.0 && albedoTexel.a < uAlphaTest) discard;
+  vec3 albedo = albedoTexel.rgb * uColorTint;
   if (uAdjust) albedo = adjustColor(albedo, texture(tTintMask, vUv).r);
   vec4 rm = texture(tRoughMetal, vUv);
   if (uRoughMetalSrgb) rm.rgb = linearToSrgb(rm.rgb);
@@ -307,6 +326,7 @@ void main() {
   diffuseLight += environment(toCamera * n, 1.0) * uEnvDiffuse;
   color += (diffuseColor + sparkle) * diffuseLight;
   color *= mix(1.0, occlusion, 0.8);
+  if (uSelfIllum > 0.0) color += albedo * texture(tSelfIllum, vUv).r * uSelfIllum;
 
   if (uDebug == 1) color = albedo;
   else if (uDebug == 2) color = vec3(roughness);
@@ -386,12 +406,12 @@ export class WeaponRenderer {
     gl.uniform3fv(uniforms.uLightAxis.location, axes);
     gl.uniform4fv(uniforms.uLight.location, lights);
 
-    const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5 };
+    const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5, tSelfIllum: 6 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
 
     for (const part of parts) {
       const t = part.textures;
-      [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo, t.glitter ?? t.normal].forEach((tex, unit) => {
+      [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo, t.glitter ?? t.normal, t.selfIllum ?? t.albedo].forEach((tex, unit) => {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.bindSampler(unit, part.sampler);
@@ -407,12 +427,16 @@ export class WeaponRenderer {
       setUniform(gl, uniforms.uColorTint, adjust?.tint ?? [1, 1, 1]);
       setUniform(gl, uniforms.uGlitter, adjust?.glitter ?? [0, 1, 0, 0]);
       setUniform(gl, uniforms.uRoughMetal, adjust?.roughMetal ?? [1, 1, 0, 1]);
+      setUniform(gl, uniforms.uStatTrak, part.statTrak ?? -1);
+      setUniform(gl, uniforms.uZBias, part.zBias ?? 0);
+      setUniform(gl, uniforms.uSelfIllum, part.selfIllum ?? 0);
+      setUniform(gl, uniforms.uAlphaTest, part.alphaTest ?? 0);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     }
     gl.bindVertexArray(null);
-    for (let unit = 0; unit < 6; unit++) gl.bindSampler(unit, null);
+    for (let unit = 0; unit < 7; unit++) gl.bindSampler(unit, null);
   }
 }

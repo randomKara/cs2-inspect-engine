@@ -23,6 +23,7 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `wear` | float, 0–1 |
 | `variant` | `hd` or `legacy`; default: `legacy` for legacy paints when the weapon has it |
 | `inspect` | an inspect link carrying the item data; replaces weapon, paint, seed and wear |
+| `stattrak` | a kill count: shows the StatTrak module and its counter (inspect links carry it) |
 | `background` | `studio`, `night`, `dusk`, `forest`, `light`, a `#hex` color, or `transparent` (default: the page shows through); can change at any time |
 | `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones) |
 
@@ -98,7 +99,8 @@ GET /v1/health
 | Parameter | Default | |
 |---|---|---|
 | `weapon`, `paint`, `seed`, `wear`, `variant` | | as for the web component |
-| `inspect` | | instead of the four above |
+| `inspect` | | instead of the four above (a StatTrak link shows its module and counter) |
+| `stattrak` | | a kill count: shows the StatTrak module with that counter |
 | `width`, `height` | 1280, 720 | at most `MAX_PIXELS` (3840×2160) |
 | `format` | `webp` | `webp`, `png` or `jpeg` |
 | `quality` | 0.92 | lossy formats |

@@ -102,16 +102,21 @@ class Build:
     # -- weapons ----------------------------------------------------------------------------
 
     def build_weapons(self, catalog, names):
-        # gloves are exported with their skeleton and animations (posed in their icon pose)
-        for animated in (False, True):
-            folder = os.path.join(self.work, "models_animated" if animated else "models")
-            models = {catalog.weapons[n].model for n in names if (catalog.weapons[n].kind == "gloves") == animated}
-            todo = [m + "_c" for m in models if not os.path.exists(weapons.glb_path(folder, m))]
+        # Every model plain (meshes), and with its skeleton and animations (gloves: their icon
+        # pose; weapons and knives: the bone their StatTrak attachment hangs from); the StatTrak modules.
+        plain = os.path.join(self.work, "models")
+        animated = os.path.join(self.work, "models_animated")
+        wanted = {catalog.weapons[n].model for n in names} | {weapons.STATTRAK_MODEL, weapons.STATTRAK_KNIFE_MODEL}
+        for folder, models, anims in ((plain, wanted, False),
+                                      (animated, {catalog.weapons[n].model for n in names if catalog.weapons[n].kind in ("gloves", "weapon")}, True)):
+            todo = [m + "_c" for m in sorted(models) if not os.path.exists(weapons.glb_path(folder, m))]
             if todo:
-                self.log(f"exporting {len(todo)} models")
-                vrf.export_glb(self.vpk, todo, folder, animations=animated)
+                self.log(f"exporting {len(todo)} models{' with skeletons' if anims else ''}")
+                vrf.export_glb(self.vpk, todo, folder, animations=anims)
+        module_glbs = {m: weapons.glb_path(plain, m) for m in (weapons.STATTRAK_MODEL, weapons.STATTRAK_KNIFE_MODEL)}
         render = {n: weapons.materials_of(self.vpk, catalog.weapons[n].model) + [catalog.weapons[n].material or ""]
                   for n in names}
+        render["(stattrak)"] = [m for model in module_glbs for m in weapons.materials_of(self.vpk, model)]
         render = {n: [m for m in ms if m] for n, ms in render.items()}
         self.load_materials([m for ms in render.values() for m in ms], strict=False)
         self.load_materials([self.materials[m].attributes["composite_inputs"] for ms in render.values() for m in ms
@@ -121,9 +126,10 @@ class Build:
         out = {}
         for name in names:
             w = catalog.weapons[name]
-            glb = weapons.glb_path(os.path.join(self.work, "models_animated" if w.kind == "gloves" else "models"), w.model)
+            glb = weapons.glb_path(animated if w.kind == "gloves" else plain, w.model)
             try:
-                variants = weapons.build_variants(self.vpk, w, glb, self.materials)
+                variants = weapons.build_variants(self.vpk, w, glb, self.materials,
+                                                  skeleton_glb=weapons.glb_path(animated, w.model), module_glbs=module_glbs)
             except (ValueError, KeyError, FileNotFoundError) as e:
                 self.log(f"  weapon {name} skipped: {e}")
                 continue

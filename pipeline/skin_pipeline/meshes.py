@@ -82,6 +82,50 @@ def _trs(t=(0, 0, 0), r=(0, 0, 0, 1), sc=(1, 1, 1)):
     return m
 
 
+def node_worlds(path):
+    """World matrices (4x4, glTF space) of the named nodes of a .glb, in its rest pose."""
+    doc, _ = read_glb(path)
+    nodes = doc["nodes"]
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    world = {}
+
+    def world_of(i):
+        if i not in world:
+            n = nodes[i]
+            local = np.array(n["matrix"]).reshape(4, 4).T if "matrix" in n else \
+                _trs(n.get("translation", [0, 0, 0]), n.get("rotation", [0, 0, 0, 1]), n.get("scale", [1, 1, 1]))
+            world[i] = world_of(parent[i]) @ local if i in parent else local
+        return world[i]
+
+    return {n["name"]: world_of(i) for i, n in enumerate(nodes) if "name" in n}
+
+
+# Source2Viewer converts Source coordinates (x forward, y left, z up, inches) to glTF ones
+# (y up, metres) by x -> z, y -> x, z -> y and a scale of 0.0254.
+SOURCE_TO_GLTF = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], dtype=np.float64)
+INCH = 0.0254
+
+
+def attach(primitives, bone_world, offset, rotation):
+    """Places a model's primitives (glTF space of their own model) at an attachment of another
+    model: `offset` (inches) and `rotation` (quaternion x, y, z, w), both in the Source frame of
+    the bone whose glTF world matrix is `bone_world`."""
+    local = _trs(np.asarray(offset) * INCH, rotation)
+    m = np.asarray(bone_world) @ local
+    to_source = np.eye(4)
+    to_source[:3, :3] = SOURCE_TO_GLTF.T  # glTF axes of the attached model back to Source axes
+    m = m @ to_source
+    rot, t = m[:3, :3], m[:3, 3]
+    for p in primitives:
+        p["positions"] = (p["positions"] @ rot.T + t).astype(np.float32)
+        n = p["normals"] @ rot.T
+        p["normals"] = (n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(np.float32)
+        tg = p["tangents"][:, :3] @ rot.T
+        tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
+        p["tangents"] = np.concatenate([tg, p["tangents"][:, 3:]], axis=1).astype(np.float32)
+    return primitives
+
+
 def pose(path, primitives, animation):
     """Bakes a pose into the primitives of a skinned .glb (exported with its animations): the
     first frame of `animation` (e.g. the gloves' "icon_pose", the pose of their inventory icon)
@@ -336,13 +380,18 @@ def pose_dagger_pair(primitives, gap=0.15):
     own (pose_knife, the tip being the narrow end: the handle is a wide T), then they stand side
     by side. Each returned piece has "source": the index of the primitive it comes from.
     """
-    daggers = {}
+    daggers, attached = {}, []
     for source, p in enumerate(primitives):
+        if p.get("stattrak"):  # the StatTrak module (no bone) goes with the first dagger
+            attached.append({**p, "source": source})
+            continue
         tris = p["indices"].reshape(-1, 3)
         bone_of = p["bones"][tris[:, 0]] if p["bones"] is not None else np.zeros(len(tris), int)
         for bone in np.unique(bone_of):
             daggers.setdefault(int(bone), []).append({**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")},
                                                       "indices": tris[bone_of == bone].reshape(-1), "source": source})
+    if attached and daggers:
+        daggers[min(daggers)].extend(attached)
     x = 0.0
     out = []
     for group in daggers.values():

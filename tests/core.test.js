@@ -243,3 +243,16 @@ test("color matrices match ValveResourceFormat's tests", () => {
   close(matrixColorCorrect2([1.2, 0.8, 1.5], [0.3, 0.4, 0.5]), [1.468918, 0.32775292, 0.003329038, -0.095573515,
     0.028917892, 1.767753, 0.0033290382, -0.11957352, 0.028917892, 0.32775256, 1.4433291, -0.14357352, 0, 0, 0, 1]);
 });
+
+test("inspect links: StatTrak items carry their kill counter", () => {
+  const index = { weapons: { weapon_ak47: { defindex: 7 } }, paints: { cu_ak47_cobra: { index: 282 } } };
+  const st = decodeInspectLink("steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20" +
+    encodeInspectLink({ defindex: 7, paintIndex: 282, paintSeed: 661 }).split("%20")[1]);
+  assert.equal(itemFromInspect(st, index).stattrak, undefined);
+  // fields 9 (score type, 0) and 10 (value, 67) as MIAM's links write them
+  const raw = [0, 0x18, 7, 0x20, 0x9a, 0x02, 0x48, 0, 0x50, 67];
+  const sum = (() => { let c = ~0; for (const b of raw) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; } return (~c) >>> 0; })();
+  const check = ((sum & 0xffff) ^ ((raw.length - 1) * sum)) >>> 0;
+  const hex = [...raw, check >>> 24, (check >>> 16) & 255, (check >>> 8) & 255, check & 255].map(b => b.toString(16).padStart(2, "0")).join("");
+  assert.equal(itemFromInspect(decodeInspectLink(hex), index).stattrak, 67);
+});

@@ -135,7 +135,8 @@ function shotParams(query) {
   if (paint && !/^[A-Za-z0-9_-]+$/.test(paint)) throw new RangeError("bad paint name");
   const variant = query.get("variant") ?? undefined;
   if (variant && variant !== "hd" && variant !== "legacy") throw new RangeError("variant must be hd or legacy");
-  return { ...params, weapon, paint: paint || null, variant, seed: Math.round(num("seed", 0, 0, 100000)), wear: num("wear", 0, 0, 1) };
+  const stattrak = query.has("stattrak") ? Math.round(num("stattrak", 0, 0, 999999)) : undefined;
+  return { ...params, weapon, paint: paint || null, variant, seed: Math.round(num("seed", 0, 0, 100000)), wear: num("wear", 0, 0, 1), stattrak };
 }
 
 const buckets = new Map();

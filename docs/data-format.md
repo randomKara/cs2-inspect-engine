@@ -91,7 +91,12 @@ A value that is not a texture is a number, a boolean or an array of numbers.
 - `dynamic`: parameters the material computes at draw time, as expressions evaluated by
   `core/expression.js`; charms read `$KeychainSeed` = pattern / 100000, e.g.
   `{"g_fHueShift": "lerp(0, 45, $KeychainSeed)"}`.
-- `role`: `paint` (receives the skin), `sticker_gaps`, or `plain` (drawn with its own material).
+- `role`: `paint` (receives the skin), `sticker_gaps`, `plain` (drawn with its own material), or
+  `stattrak`: the StatTrak module, placed by the pipeline at the model's `stattrak` attachment
+  (`stattrak_legacy` on CS:GO-era models; knives have their own module, engraved on the blade),
+  drawn only for StatTrak items; its display (`F_STATTRAK`) shows the counter, digits picked in
+  the atlas as the game's vertex shader does. `facing`: the display's mean normal (the engine
+  turns a knife round when its counter faces away).
 - `target`: the part's render material values (`F_*`, `g_*` and the render textures
   `g_tColor`, `g_tNormal`, `g_tAmbientOcclusion`, `g_tMetalness`).
 - `compositeInputs`: the values of the material named by the render material's

@@ -25,6 +25,13 @@ function defaultQuality() {
   return small || lowMemory ? "low" : "high";
 }
 
+/** A StatTrak counter value (0 to 999999), or null for an item without StatTrak. */
+function statTrakValue(value) {
+  if (value === undefined || value === null || value === "" || value === false) return null;
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, 999999) : null;
+}
+
 /** The paint's match filters (recipe "applies"): which parts of the model it paints. */
 function paintApplies(recipe, attributes = {}) {
   return (recipe.applies ?? []).every(f => (f.attribute in attributes) !== Boolean(f.not));
@@ -162,7 +169,7 @@ export class SkinEngine {
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
    */
-  async load({ weapon, paint, seed = 0, wear = 0, variant }) {
+  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak }) {
     const [weaponData, paintData] = await Promise.all([
       this.fetchJson(`weapons/${weapon}.json`),
       paint ? this.fetchJson(`paints/${paint}.json`) : null,
@@ -173,8 +180,8 @@ export class SkinEngine {
     const primitives = await this.mesh(model.mesh);
 
     const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
-    const first = this.item === null || this.item.weapon !== weapon;
-    this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts };
+    const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
+    this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak) };
     await this.prepare();
     if (first) this.frame();
     this.render();
@@ -193,10 +200,11 @@ export class SkinEngine {
   }
 
   /** Changes seed and/or wear of the loaded item (fast path). */
-  async setItem({ seed, wear } = {}) {
+  async setItem({ seed, wear, stattrak } = {}) {
     if (!this.item) return;
     if (seed !== undefined) this.item.seed = seed;
     if (wear !== undefined) this.item.wear = wear;
+    this.item.stattrak = statTrakValue(stattrak);
     await this.prepare();
     this.render();
   }
@@ -211,17 +219,24 @@ export class SkinEngine {
     await Promise.all(parts.map(async part => {
       const target = part.info.target;
       if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
-        const [albedo, roughMetal, normal, occlusion, tintMask, glitter] = await Promise.all([
+        const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum] = await Promise.all([
           this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
           this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
           this.texture(target.g_tTintMask, false), this.texture(target.g_tGlitterNormal, false),
+          this.texture(target.g_tSelfIllumMask, false),
         ]);
         if (!current()) return;
         part.textures = {
           albedo: albedo ?? this.defaults.white, roughMetal: roughMetal ?? this.defaults.white,
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
           tintMask: tintMask ?? this.defaults.white, glitter: glitter ?? this.defaults.normal,
+          selfIllum: selfIllum ?? this.defaults.white,
         };
+        const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
+        // csgo_weapon's self-illumination (the StatTrak display), alpha test and depth bias
+        part.selfIllum = first(target.F_SELF_ILLUM) ? first(target.g_flSelfIllumBrightness) || 1 : 0;
+        part.alphaTest = first(target.F_ALPHA_TEST) ? first(target.g_flAlphaTestReference) || 0.5 : 0;
+        part.zBias = first(target.g_flZBias);
         part.roughMetalSrgb = false;
         const shader = part.info.shader ?? "";
         part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : 0;
@@ -315,9 +330,20 @@ export class SkinEngine {
     this.orbit.target = centre;
     this.orbit.radius = vec3.length(size) / 2;
     this.orbit.size = size;
-    this.orbit.yaw = 0;
+    this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
     this.fit();
+  }
+
+  /**
+   * A StatTrak item whose counter faces away from the default view (knives have it engraved on
+   * one face of the blade): the view turns round to show it.
+   */
+  statTrakFacesAway() {
+    if (this.item.stattrak === null) return false;
+    // (the Karambit and Talon show both faces: one of their counters always faces the camera)
+    const displays = this.item.parts.filter(p => p.info.role === "stattrak" && p.info.target?.F_STATTRAK && p.info.facing);
+    return displays.length > 0 && displays.every(d => vec3.dot(d.info.facing, this.orbit.front) < -0.3);
   }
 
   /** Distance at which the box fills the view with a small margin, for the current angles. */
@@ -377,8 +403,12 @@ export class SkinEngine {
 
   render() {
     if (!this.item) return;
-    // parts still being painted (a newer prepare() took over) are not drawn yet
-    const parts = this.item.parts.filter(p => p.textures).map(p => ({ ...p, sampler: this.meshSampler }));
+    // parts still being painted (a newer prepare() took over) are not drawn yet; the StatTrak
+    // module only on StatTrak items, its display showing the counter
+    const stattrak = this.item.stattrak;
+    const parts = this.item.parts
+      .filter(p => p.textures && (p.info.role !== "stattrak" || stattrak !== null))
+      .map(p => ({ ...p, sampler: this.meshSampler, statTrak: p.info.target?.F_STATTRAK ? stattrak : -1 }));
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

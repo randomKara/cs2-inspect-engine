@@ -6,6 +6,7 @@
  *
  * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low"),
  * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear),
+ * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, or
  * transparent (the default: the page shows through). It can change at any time.
  * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom.
@@ -20,7 +21,7 @@ import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
 import { backgroundCss } from "./backgrounds.js";
 
-const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect"];
+const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak"];
 
 class SkinViewer extends HTMLElement {
   static observedAttributes = ["assets", "quality", "background", ...ITEM_ATTRIBUTES];
@@ -73,6 +74,7 @@ class SkinViewer extends HTMLElement {
       seed: Number(this.getAttribute("seed") ?? 0),
       wear: Number(this.getAttribute("wear") ?? 0),
       variant: this.getAttribute("variant") || undefined,
+      stattrak: this.getAttribute("stattrak") ?? undefined,  // the counter value: shows the StatTrak module
     };
   }
 

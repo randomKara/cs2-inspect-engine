@@ -173,5 +173,7 @@ export function itemFromInspect(decoded, index) {
   const weapon = Object.entries(index.weapons).find(([, w]) => w.defindex === decoded.defindex)?.[0];
   if (!weapon) throw new Error(`unknown weapon defindex ${decoded.defindex}`);
   const paint = Object.entries(index.paints).find(([, p]) => p.index === decoded.paintIndex)?.[0] ?? null;
-  return { weapon, paint, seed: decoded.paintSeed ?? 0, wear: decoded.paintWear ?? 0 };
+  // StatTrak: the link carries a kill counter (fields 9 and 10), whatever its value
+  const stattrak = decoded.killEaterValue ?? (decoded.killEaterScoreType !== undefined ? 0 : undefined);
+  return { weapon, paint, seed: decoded.paintSeed ?? 0, wear: decoded.paintWear ?? 0, ...(stattrak !== undefined ? { stattrak } : {}) };
 }

@@ -9,7 +9,7 @@ from . import meshes, vrf
 
 # Values of the weapon's render material the engine uses. Everything else (stickers...) is dropped.
 RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask",
-                   "g_tGlitterNormal")
+                   "g_tGlitterNormal", "g_tSelfIllumMask")
 
 _MODEL_TOKENS = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"|m_boneName = \"([^\"]+)\"|(m_bones = )")
 
@@ -46,7 +46,43 @@ def _render_values(material):
     return {k: v for k, v in values.items() if not k.startswith("g_t") or k in RENDER_TEXTURES}
 
 
-def build_variants(vpk, weapon, glb_path, materials):
+# The StatTrak counter: a separate model the game fixes at each weapon's "stattrak" attachment
+# ("stattrak_legacy" on the CS:GO-era model); knives have their own, smaller one.
+STATTRAK_MODEL = "weapons/models/shared/stattrak/stattrak_module.vmdl"
+STATTRAK_KNIFE_MODEL = "weapons/models/shared/stattrak/stattrak_module_knife.vmdl"
+_ATTACHMENT = re.compile(r'key = "(\w+)"\s*value =\s*\{\s*m_name = "\w+"\s*m_influenceNames =\s*\[\s*"(\w*)".*?'
+                         r'm_vInfluenceRotations =\s*\[\s*\[([^\]]*)\].*?m_vInfluenceOffsets =\s*\[\s*\[([^\]]*)\]', re.S)
+
+
+def attachments(vpk, model):
+    """{name: (bone, offset (inches), rotation (x, y, z, w))} of a model's attachments."""
+    text = vrf.resource_blocks(vpk, model + "_c")
+    numbers = lambda t: [float(x) for x in t.replace(",", " ").split()]
+    return {m.group(1): (m.group(2), numbers(m.group(4)), numbers(m.group(3))) for m in _ATTACHMENT.finditer(text)}
+
+
+def stattrak_module(vpk, weapon, skeleton_glb, module_glbs, pairs):
+    """The StatTrak module's primitives placed at the weapon's attachments, one copy per model
+    variant: (primitive, call) pairs with role "stattrak". Empty when the weapon has none."""
+    found = attachments(vpk, weapon.model)
+    model = STATTRAK_KNIFE_MODEL if is_knife(weapon) else STATTRAK_MODEL
+    bones = meshes.node_worlds(skeleton_glb)
+    out = []
+    for mesh in sorted({p["mesh"] for p, _ in pairs}):
+        name = "stattrak_legacy" if "legacy" in mesh and "stattrak_legacy" in found else "stattrak"
+        if name not in found or found[name][0] not in bones:
+            continue
+        bone, offset, rotation = found[name]
+        calls = [(count, material, i) for count, material, i in model_info(vpk, model)[0]]
+        prims = meshes.model_primitives(module_glbs[model])
+        meshes.attach(prims, bones[bone], offset, rotation)
+        for p, call in zip(prims, calls):
+            p.update(mesh=mesh, bones=None, bone_names=[], stattrak=True)
+            out.append((p, call))
+    return out
+
+
+def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_glbs=None):
     """Splits a weapon model into variants ('hd', 'legacy') of parts.
 
     materials: dict .vmat -> Material, holding every render and composite-inputs material.
@@ -66,6 +102,8 @@ def build_variants(vpk, weapon, glb_path, materials):
     if weapon.kind == "weapon":
         meshes.drop_stray_ammo(prims)
     pairs = list(zip(prims, calls))
+    if weapon.kind == "weapon" and skeleton_glb and module_glbs:
+        pairs += stattrak_module(vpk, weapon, skeleton_glb, module_glbs, pairs)
     if weapon.kind == "gloves":
         pairs = _glove_parts(pairs, materials, bones)
     if weapon.name == "weapon_elite":
@@ -83,6 +121,8 @@ def build_variants(vpk, weapon, glb_path, materials):
         inputs_path = inputs_path if isinstance(inputs_path, str) else None
         painted = bool(inputs_path) or material.attributes.get("composite_target") == "true"
         role = "paint" if painted else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
+        if prim.get("stattrak"):  # shown only on StatTrak items; the display shows the counter
+            role = "stattrak"
         part = {"material": material_path, "role": role, "shader": material.shader.removesuffix(".vfx"),
                 "target": _render_values(material),
                 "attributes": dict(material.attributes)}
@@ -90,6 +130,9 @@ def build_variants(vpk, weapon, glb_path, materials):
             part["compositeInputs"] = materials[inputs_path].values()
         if material.dynamic:
             part["dynamic"] = material.dynamic
+        if role == "stattrak":  # which way the counter faces (knives: engraved on one face of the blade)
+            n = prim["normals"][np.unique(prim["indices"])].mean(axis=0)
+            part["facing"] = [round(float(x), 3) for x in n / max(float(np.linalg.norm(n)), 1e-9)]
         prim.update(material=material_path, role=role)
         v = variants.setdefault(variant, {"primitives": [], "parts": []})
         v["primitives"].append(prim)

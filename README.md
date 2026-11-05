@@ -82,7 +82,9 @@ the eight glove types and their 72 finishes (the game's glove composite shader, 
 for fingerless gloves); 142 charms, with the colors their pattern sets, as the game computes
 them. Lighting is calibrated against captures of the game's inspect view.
 
-Not yet: stickers, charms attached to a weapon, agents, StatTrak and name-tag modules,
+StatTrak: the counter module on every weapon and knife, with the count from the inspect link.
+
+Not yet: stickers, charms attached to a weapon, agents, name tags,
 glitter, the inspect animations of gloves, and the exact in-game lighting (see
 [docs/rendering.md](docs/rendering.md#lighting)).
 
