@@ -19,7 +19,8 @@ args=(-d --name "${NAME:-skin-engine-shot}" -v "$ASSETS_DIR:/assets:ro" -e PAGES
 [[ -n "$PORT" ]] && args+=(-p "$BIND_ADDR:$PORT:8080")
 [[ -n "${NETWORK:-}" ]] && args+=(--network "$NETWORK")
 # the service runs as an unprivileged user in the container: the cache folder must be writable by it
-[[ -n "${CACHE_DIR:-}" ]] && args+=(-v "$(mkdir -p "$CACHE_DIR" && chmod a+rwx "$CACHE_DIR" && cd "$CACHE_DIR" && pwd):/cache")
+# (best effort: a folder already owned by that user cannot be changed by the caller, and needs not be)
+[[ -n "${CACHE_DIR:-}" ]] && args+=(-v "$(mkdir -p "$CACHE_DIR" && { chmod a+rwx "$CACHE_DIR" 2>/dev/null || true; } && cd "$CACHE_DIR" && pwd):/cache")
 if [[ -n "${RESTART:-}" ]]; then args+=(--restart "$RESTART"); else args+=(--rm); fi
 
 if [[ -e /dev/nvidia0 ]]; then
