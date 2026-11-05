@@ -1,0 +1,126 @@
+/**
+ * Decodes CS2 inspect links that carry the item data ("masked" links, used since 2025):
+ *
+ *   steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20<HEX>
+ *
+ * HEX is a CEconItemPreviewDataBlock protobuf message framed as
+ *   [key byte] [message] [4-byte checksum], every byte XORed with the key byte.
+ * Decoding is offline: no request to Steam or to the game coordinator. Older links of the
+ * form S…A…D… only reference an item and cannot be decoded without the game coordinator.
+ */
+
+// CEconItemPreviewDataBlock and its Sticker message (field number -> name).
+const ITEM_FIELDS = {
+  1: "accountId", 2: "itemId", 3: "defindex", 4: "paintIndex", 5: "rarity", 6: "quality",
+  7: "paintWear", 8: "paintSeed", 9: "killEaterScoreType", 10: "killEaterValue", 11: "customName",
+  12: "stickers", 13: "inventory", 14: "origin", 15: "questId", 16: "dropReason", 17: "musicIndex",
+  18: "entIndex", 19: "petIndex", 20: "keychains",
+};
+const STICKER_FIELDS = {
+  1: "slot", 2: "stickerId", 3: "wear", 4: "scale", 5: "rotation", 6: "tintId",
+  7: "offsetX", 8: "offsetY", 9: "offsetZ", 10: "pattern",
+};
+const FLOAT_FIELDS = new Set(["paintWear", "wear", "scale", "rotation", "offsetX", "offsetY", "offsetZ"]);
+const REPEATED = { stickers: STICKER_FIELDS, keychains: STICKER_FIELDS };
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** The checksum of a framed message (key byte 0 + message), as the game computes it. */
+function checksum(framed, messageLength) {
+  const crc = crc32(framed);
+  return ((crc & 0xffff) ^ Math.imul(messageLength, crc)) >>> 0;
+}
+
+function readVarint(bytes, pos) {
+  let value = 0n;
+  let shift = 0n;
+  for (;;) {
+    const b = bytes[pos++];
+    if (b === undefined) throw new Error("truncated inspect data");
+    value |= BigInt(b & 0x7f) << shift;
+    if (!(b & 0x80)) return [value, pos];
+    shift += 7n;
+  }
+}
+
+const bitsToFloat = bits => new DataView(Uint32Array.of(bits).buffer).getFloat32(0, true);
+
+function decodeMessage(bytes, fields) {
+  const out = {};
+  let pos = 0;
+  while (pos < bytes.length) {
+    let key;
+    [key, pos] = readVarint(bytes, pos);
+    const field = Number(key >> 3n);
+    const wire = Number(key & 7n);
+    const name = fields[field] ?? `field${field}`;
+    let value;
+    if (wire === 0) {
+      let v;
+      [v, pos] = readVarint(bytes, pos);
+      value = FLOAT_FIELDS.has(name) ? bitsToFloat(Number(v & 0xffffffffn)) : v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString();
+    } else if (wire === 5) {
+      const bits = new DataView(bytes.buffer, bytes.byteOffset + pos, 4).getUint32(0, true);
+      pos += 4;
+      value = FLOAT_FIELDS.has(name) ? bitsToFloat(bits) : bits;
+    } else if (wire === 2) {
+      let len;
+      [len, pos] = readVarint(bytes, pos);
+      const chunk = bytes.subarray(pos, pos + Number(len));
+      pos += Number(len);
+      value = REPEATED[name] ? decodeMessage(chunk, REPEATED[name]) : new TextDecoder().decode(chunk);
+    } else if (wire === 1) {
+      pos += 8;
+      continue;
+    } else {
+      throw new Error(`unsupported protobuf wire type ${wire}`);
+    }
+    if (REPEATED[name]) (out[name] ??= []).push(value);
+    else out[name] = value;
+  }
+  return out;
+}
+
+/** Extracts the hex payload from a full inspect link, a "+csgo_econ_action_preview" command or bare hex. */
+export function inspectPayload(link) {
+  const text = decodeURIComponent(String(link)).trim();
+  const m = text.match(/(?:preview\s+|^)([0-9A-Fa-f]{20,})\s*$/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Decodes an inspect link. Returns the item fields (defindex, paintIndex, paintSeed,
+ * paintWear, stickers, keychains...) or throws if the link carries no item data.
+ */
+export function decodeInspectLink(link) {
+  const hex = inspectPayload(link);
+  if (!hex) throw new Error("this inspect link does not carry item data (S…A…D… links need the game coordinator)");
+  const raw = Uint8Array.from(hex.match(/../g), h => parseInt(h, 16));
+  const key = raw[0];
+  const bytes = raw.map(b => b ^ key);
+  const message = bytes.subarray(1, bytes.length - 4);
+  const stored = new DataView(bytes.buffer, bytes.length - 4, 4).getUint32(0, false);
+  if (checksum(bytes.subarray(0, bytes.length - 4), message.length) !== stored) throw new Error("inspect link checksum mismatch");
+  return decodeMessage(message, ITEM_FIELDS);
+}
+
+/**
+ * Maps decoded item fields to engine names using assets/index.json.
+ * @returns {{ weapon: string, paint: string|null, seed: number, wear: number }}
+ */
+export function itemFromInspect(decoded, index) {
+  const weapon = Object.entries(index.weapons).find(([, w]) => w.defindex === decoded.defindex)?.[0];
+  if (!weapon) throw new Error(`unknown weapon defindex ${decoded.defindex}`);
+  const paint = Object.entries(index.paints).find(([, p]) => p.index === decoded.paintIndex)?.[0] ?? null;
+  return { weapon, paint, seed: decoded.paintSeed ?? 0, wear: decoded.paintWear ?? 0 };
+}

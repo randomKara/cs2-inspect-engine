@@ -1,0 +1,177 @@
+// Unit tests of core/. Run with: node --test tests/
+// Reference values were checked against the game's compiled expressions and against
+// ChainSkins' viewer (the uniforms it sends to the GPU for AK-47 | Case Hardened, seed 661).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodeInspectLink, inspectPayload, itemFromInspect } from "../core/inspect.js";
+import { UniformRandomStream } from "../core/random.js";
+import { runRecipe } from "../core/recipe.js";
+import { shaderUniforms, srgbToLinear, staticCombo, staticComboId } from "../core/shader-values.js";
+import { roundHundredth, texCoordTransform } from "../core/transform.js";
+
+const close = (actual, expected, eps, label) => {
+  actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < eps, `${label}[${i}]: ${v} != ${expected[i]}`));
+};
+
+// The roll list of the game's shared paint composite (weapons/paints/legacy/_shared_paint_generic).
+const ROLLS = [
+  "econ_instance.g_vPatternTexCoordOffset.xy",
+  "econ_instance.g_flPatternTexCoordRotation.x",
+  "grunge_wear.g_flWearTexCoordScale.x",
+  "grunge_wear.g_vWearTexCoordOffset.xy",
+  "grunge_wear.g_flWearTexCoordRotation.x",
+  "grunge_wear.g_flGrungeTexCoordScale.x",
+  "grunge_wear.g_vGrungeTexCoordOffset.xy",
+  "grunge_wear.g_flGrungeTexCoordRotation.x",
+];
+
+/** A hand-written recipe with the structure of a legacy paint (no game data). */
+function legacyRecipe({ patternBounds = true } = {}) {
+  const unit = { min: [0, 0], max: [1, 1] };
+  return {
+    containers: {
+      target: { kind: "target" },
+      composite_inputs: { kind: "target_attribute", attribute: "composite_inputs" },
+      paint: { kind: "values", values: { F_PAINT_STYLE: 7, g_flPatternTexCoordScale: 1, g_vColor0: [1, 1, 1, 1] } },
+      econ_instance: {
+        kind: "values",
+        values: { g_nRandomSeed: 0, g_flWearAmount: 0, g_flPatternTexCoordRotation: 0, g_vPatternTexCoordOffset: [0, 0] },
+        bounds: patternBounds ? { g_flPatternTexCoordRotation: { min: [0], max: [360] }, g_vPatternTexCoordOffset: unit } : {},
+      },
+      grunge_wear: {
+        kind: "values",
+        values: {},
+        bounds: {
+          g_flWearTexCoordScale: { min: [1.6], max: [1.8] }, g_vWearTexCoordOffset: unit, g_flWearTexCoordRotation: { min: [0], max: [360] },
+          g_flGrungeTexCoordScale: { min: [1.6], max: [1.8] }, g_vGrungeTexCoordOffset: unit, g_flGrungeTexCoordRotation: { min: [0], max: [360] },
+        },
+      },
+      override_vars: { kind: "values", values: {} },
+    },
+    mutators: [
+      { op: "group", mutators: [{ op: "roll", seed: "econ_instance.g_nRandomSeed", vars: ROLLS }] },
+      { op: "init", from: "target" },
+      {
+        op: "generate", target: "g_tColor", from: "paint", resolution: 4096, steps: [
+          { op: "copyKeys", from: "composite_inputs" },
+          { op: "copyKeys", from: "econ_instance" },
+          { op: "copyKeys", from: "grunge_wear" },
+          { op: "set", name: "F_SEPARATE_CHANNEL_INPUTS", value: 1, if: [{ container: "composite_inputs", var: "F_SEPARATE_CHANNEL_INPUTS", equals: "1" }] },
+        ],
+      },
+      {
+        op: "generate", target: "g_tMetalness", from: "paint", resolution: 4096, steps: [
+          { op: "copyKeys", from: "composite_inputs" },
+          { op: "copy", from: "target", property: "g_tMetalness", to: "g_tMetalness" },
+          { op: "set", name: "F_ROUGHNESS_MODE", value: true },
+        ],
+      },
+      { op: "copy", from: "paint", property: "g_tNormal", to: "g_tNormal", if: [{ container: "paint", var: "g_tNormal" }] },
+    ],
+  };
+}
+
+const AK47_LEGACY = {
+  target: { g_tMetalness: { texture: "target_metalness" } },
+  attributes: { composite_inputs: { g_flUvScale1: 0.549, g_flWeaponLength1: 37.746 } },
+};
+
+test("random stream: seed 661 pattern rolls", () => {
+  const rng = new UniformRandomStream(661);
+  close([rng.nextFloat(0, 1), rng.nextFloat(0, 1)], [0.3163, 0.487], 1e-4, "offset");
+  close([rng.nextFloat(0, 360)], [105.37], 1e-2, "rotation");
+});
+
+test("random stream: floats stay in range and are deterministic", () => {
+  for (const seed of [0, 1, 42, 1000]) {
+    const a = new UniformRandomStream(seed);
+    const b = new UniformRandomStream(seed);
+    for (let i = 0; i < 100; i++) {
+      const v = a.nextFloat(1.6, 1.8);
+      assert.equal(v, b.nextFloat(1.6, 1.8));
+      assert.ok(v >= 1.6 && v < 1.8);
+    }
+  }
+});
+
+test("texture transform: inputs are rounded to the hundredth", () => {
+  assert.equal(roundHundredth(0.3163), 0.32);
+  assert.equal(roundHundredth(105.374), 105.37);
+  assert.equal(roundHundredth(0.995), 1);
+});
+
+test("texture transform: AK-47 legacy, seed 661 (matches ChainSkins' uniforms)", () => {
+  const m = texCoordTransform(1 * 0.549, 105.37, 0.3163, 0.487);
+  close(m.subarray(0, 4), [-0.14578, -0.53033, 0, 0.18016], 1e-4, "row0");
+  close(m.subarray(4, 8), [0.53033, -0.14578, 0, 0.45156], 1e-4, "row1");
+});
+
+test("recipe: rolls, passes and the final material", () => {
+  const { passes, material, rolled } = runRecipe(legacyRecipe(), AK47_LEGACY, { seed: 661, wear: 0.15 });
+  close(rolled.g_vPatternTexCoordOffset, [0.3163, 0.487], 1e-4, "offset");
+  assert.ok(Math.abs(rolled.g_flPatternTexCoordRotation - 105.37) < 1e-2);
+  assert.ok(rolled.g_flWearTexCoordScale >= 1.6 && rolled.g_flWearTexCoordScale < 1.8);
+  assert.deepEqual(passes.map(p => p.target), ["g_tColor", "g_tMetalness"]);
+  assert.equal(passes[0].values.g_flUvScale1, 0.549);
+  assert.equal(passes[0].values.g_flWearAmount, 0.15);
+  assert.equal(passes[0].values.F_SEPARATE_CHANNEL_INPUTS, undefined, "condition false: not set");
+  assert.equal(passes[1].values.F_ROUGHNESS_MODE, true);
+  assert.deepEqual(passes[1].values.g_tMetalness, { texture: "target_metalness" });
+  assert.deepEqual(material.g_tColor, { generated: 0 });
+  assert.equal(material.g_tNormal, undefined, "paint has no normal map: not copied");
+});
+
+test("recipe: variables without bounds still consume their draws", () => {
+  const fixed = runRecipe(legacyRecipe({ patternBounds: false }), AK47_LEGACY, { seed: 661, wear: 0 });
+  const free = runRecipe(legacyRecipe(), AK47_LEGACY, { seed: 661, wear: 0 });
+  assert.equal(fixed.rolled.g_vPatternTexCoordOffset, undefined);
+  assert.equal(fixed.rolled.g_flWearTexCoordScale, free.rolled.g_flWearTexCoordScale);
+  assert.deepEqual(fixed.passes[0].values.g_vPatternTexCoordOffset, [0, 0]);
+});
+
+test("recipe: equality conditions compare like the game", () => {
+  const model = { ...AK47_LEGACY, attributes: { composite_inputs: { ...AK47_LEGACY.attributes.composite_inputs, F_SEPARATE_CHANNEL_INPUTS: 1 } } };
+  const { passes } = runRecipe(legacyRecipe(), model, { seed: 1, wear: 0 });
+  assert.equal(passes[0].values.F_SEPARATE_CHANNEL_INPUTS, 1);
+});
+
+test("shader values: colors, levels and static combo", () => {
+  const values = { F_PAINT_STYLE: 7, F_ROUGHNESS_MODE: true, g_vColor1: [0.756863, 0.733333, 0.698039, 1], g_flUvScale1: 0.549,
+    g_flPatternTexCoordScale: 1, g_flPatternTexCoordRotation: 105.37, g_vPatternTexCoordOffset: [0.3163, 0.487] };
+  const u = shaderUniforms(values, { g_flPaintRoughness: 0.6 });
+  close(u.g_vColor1, [0.756863, 0.733333, 0.698039].map(srgbToLinear), 1e-9, "color");
+  close(u.g_vMetallicPaintAlbedoLevels, [0.08, 1.3219, 1], 1e-4, "levels");
+  close(u.g_vPatternTexCoordXform0, [-0.14578, -0.53033, 0, 0.18016], 1e-4, "xform");
+  assert.equal(u.bRoughnessMode, 1);
+  assert.equal(u.g_flPaintRoughness, 0.6);
+  const combos = [{ name: "S_PAINT_STYLE", min: 0, max: 8 }, { name: "S_OVERRIDE_NORMAL", min: 0, max: 1 }, { name: "S_SEPARATE_CHANNEL_INPUTS", min: 0, max: 1 }];
+  const combo = staticCombo({ F_PAINT_STYLE: 3, F_SEPARATE_CHANNEL_INPUTS: 1 }, combos);
+  assert.deepEqual(combo, { S_PAINT_STYLE: 3, S_OVERRIDE_NORMAL: 0, S_SEPARATE_CHANNEL_INPUTS: 1 });
+  assert.equal(staticComboId(combo, combos), 3 + 1 * 9 * 2);
+});
+
+test("shader values: the weapon size scales wear and grunge too", () => {
+  const u = shaderUniforms({ g_flUvScale1: 0.5, g_flWearTexCoordScale: 1.7 }, {});
+  assert.ok(Math.abs(Math.hypot(u.g_vWearTexCoordXform0[0], u.g_vWearTexCoordXform0[1]) - 0.85) < 1e-6);
+  const ignored = shaderUniforms({ g_flUvScale1: 0.5, g_flWearTexCoordScale: 1.7, g_bIgnoreWeaponSizeScale: 1 }, {});
+  assert.ok(Math.abs(Math.hypot(ignored.g_vWearTexCoordXform0[0], ignored.g_vWearTexCoordXform0[1]) - 1.7) < 1e-6);
+});
+
+test("inspect link: offline decoding of a masked link", () => {
+  const link = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%200018FB03202C280630033894DC9EF40340014DECA130";
+  assert.equal(inspectPayload(link), "0018FB03202C280630033894DC9EF40340014DECA130");
+  const item = decodeInspectLink(link);
+  assert.equal(item.defindex, 507);
+  assert.equal(item.paintIndex, 44);
+  assert.equal(item.paintSeed, 1);
+  assert.ok(item.paintWear > 0 && item.paintWear < 1);
+  const index = { weapons: { weapon_knife_karambit: { defindex: 507 } }, paints: { aq_oiled: { index: 44 } } };
+  assert.deepEqual(itemFromInspect(item, index), { weapon: "weapon_knife_karambit", paint: "aq_oiled", seed: 1, wear: item.paintWear });
+});
+
+test("inspect link: corrupted data is rejected", () => {
+  assert.throws(() => decodeInspectLink("0018FB03202C280630033894DC9EF40340014DECA131"), /checksum/);
+  assert.throws(() => decodeInspectLink("steam://rungame/730/1/+csgo_econ_action_preview S1A2D3"), /item data/);
+});

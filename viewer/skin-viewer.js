@@ -4,16 +4,18 @@
  *   <script type="module" src="https://.../viewer/skin-viewer.js"></script>
  *   <skin-viewer assets="https://.../assets/" weapon="weapon_ak47" paint="aq_oiled" seed="661" wear="0.15"></skin-viewer>
  *
- * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low").
+ * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low"),
+ * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear).
  * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom.
  *
  * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }), "skin-error" (detail: Error).
  * Methods: snapshot(type = "image/webp", quality = 0.92) -> Promise<Blob>.
  */
 
+import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
 
-const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant"];
+const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect"];
 
 class SkinViewer extends HTMLElement {
   static observedAttributes = ["assets", "quality", ...ITEM_ATTRIBUTES];
@@ -87,8 +89,8 @@ class SkinViewer extends HTMLElement {
   }
 
   async apply() {
-    const item = this.item;
-    if (!item.weapon) return;
+    const inspect = this.getAttribute("inspect");
+    if (!this.getAttribute("weapon") && !inspect) return;
     if (!this.engine) {
       this.engine = await SkinEngine.create(this.canvas, {
         assets: this.getAttribute("assets") ?? "assets/",
@@ -97,6 +99,7 @@ class SkinViewer extends HTMLElement {
       });
       this.resize();
     }
+    const item = inspect ? itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")) : this.item;
     const start = performance.now();
     const loaded = this.engine.item;
     const sameModel = loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant);

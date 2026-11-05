@@ -1,0 +1,10 @@
+{
+  "name": "skin-engine-shot",
+  "private": true,
+  "type": "module",
+  "description": "Screenshot service of skin-engine (headless Chromium driving the engine)",
+  "license": "MIT",
+  "dependencies": {
+    "playwright-core": "1.47.0"
+  }
+}

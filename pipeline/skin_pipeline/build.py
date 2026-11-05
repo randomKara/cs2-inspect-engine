@@ -48,13 +48,15 @@ class Build:
             self.log("extracting paint composite materials")
             vrf.extract(self.vpk, self.raw, ["weapons/paints/"], extensions=["vcompmat_c"])
 
-    def load_materials(self, paths):
+    def load_materials(self, paths, strict=True):
         todo = [p for p in set(paths) if p not in self.materials]
         if todo:
             self.materials.update(materials.read_compiled(self.vpk, todo))
         missing = [p for p in todo if p not in self.materials]
-        if missing:
+        if missing and strict:
             raise FileNotFoundError(f"materials not found in the VPK: {missing[:5]}")
+        if missing:
+            self.log(f"  {len(missing)} materials not found, e.g. {missing[0]}")
 
     # -- paints -----------------------------------------------------------------------------
 
@@ -71,7 +73,7 @@ class Build:
         reader = PaintReader(self.raw, lambda p: self.materials[p])
         files = self.paint_files()
         kits = [catalog.paint_kits[n] for n in names if n in files]
-        self.load_materials([m for k in kits for m in reader.specific_materials(files[k.name])])
+        self.load_materials([m for k in kits for m in reader.specific_materials(files[k.name])], strict=False)
         out = {}
         for kit in kits:
             try:
@@ -97,15 +99,19 @@ class Build:
             self.log(f"exporting {len(todo)} models")
             vrf.export_glb(self.vpk, todo, os.path.join(self.work, "models"))
         render = {n: weapons.materials_of(self.vpk, catalog.weapons[n].model) for n in names}
-        self.load_materials([m for ms in render.values() for m in ms])
-        self.load_materials([self.materials[m].attributes["composite_inputs"]
-                             for ms in render.values() for m in ms if "composite_inputs" in self.materials[m].attributes])
+        self.load_materials([m for ms in render.values() for m in ms], strict=False)
+        self.load_materials([self.materials[m].attributes["composite_inputs"] for ms in render.values() for m in ms
+                             if m in self.materials and "composite_inputs" in self.materials[m].attributes], strict=False)
         os.makedirs(os.path.join(self.out, "meshes"), exist_ok=True)
         out = {}
         for name in names:
             w = catalog.weapons[name]
             glb = weapons.glb_path(os.path.join(self.work, "models"), w.model)
-            variants = weapons.build_variants(self.vpk, w, glb, self.materials)
+            try:
+                variants = weapons.build_variants(self.vpk, w, glb, self.materials)
+            except (ValueError, KeyError, FileNotFoundError) as e:
+                self.log(f"  weapon {name} skipped: {e}")
+                continue
             models_out = {}
             for variant, data in variants.items():
                 tmp = os.path.join(self.work, "mesh.tmp.glb")
@@ -160,7 +166,8 @@ class Build:
         self.extract_text()
         catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"))
         paint_names = paint_names or sorted(catalog.paint_kits)
-        weapon_names = weapon_names or sorted({w for n in paint_names for w in catalog.paint_kits[n].weapons} if paint_names else catalog.weapons)
+        # Every paintable weapon by default: knives are missing from the loot lists that pair paints with weapons.
+        weapon_names = weapon_names or sorted(catalog.weapons)
         self.log(f"{len(paint_names)} paints, {len(weapon_names)} weapons")
 
         paints = self.build_paints(catalog, paint_names)

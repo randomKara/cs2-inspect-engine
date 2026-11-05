@@ -1,0 +1,209 @@
+/**
+ * skin-engine HTTP service: screenshots, plus the viewer and asset files.
+ *
+ *   GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&seed=661&wear=0.15     -> image
+ *   GET /v1/shot?inspect=<inspect link>                                   -> image
+ *       optional: width, height (default 1280x720), format (webp | png | jpeg), quality (0..1),
+ *       yaw, pitch (degrees, relative to the side view), zoom, background (hex, e.g. 111317)
+ *   GET /v1/health                                                        -> { ok, pages, cached }
+ *   GET /viewer/..., /render/..., /core/..., /examples/..., /assets/...   -> static files (CORS open)
+ *
+ * Screenshots are rendered by the engine itself in headless Chromium (GPU through Vulkan when
+ * available), so a screenshot and the 3D viewer always show the same thing. Results are cached
+ * on disk by their parameters; uncached renders are rate limited per client IP.
+ *
+ * Environment: PORT (8080), ASSETS_DIR (../assets), CACHE_DIR (/tmp/skin-engine-cache),
+ * PAGES (2), GPU (vulkan | swiftshader), RATE_PER_MINUTE (30), MAX_PIXELS (3840x2160).
+ */
+
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { dirname, extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = Number(process.env.PORT ?? 8080);
+const ASSETS_DIR = resolve(process.env.ASSETS_DIR ?? join(ROOT, "assets"));
+const CACHE_DIR = resolve(process.env.CACHE_DIR ?? "/tmp/skin-engine-cache");
+const PAGES = Number(process.env.PAGES ?? 2);
+const RATE_PER_MINUTE = Number(process.env.RATE_PER_MINUTE ?? 30);
+const MAX_PIXELS = Number(process.env.MAX_PIXELS ?? 3840 * 2160);
+const GPU_ARGS = {
+  vulkan: ["--use-angle=vulkan", "--enable-features=Vulkan,VulkanFromANGLE", "--ignore-gpu-blocklist", "--enable-gpu"],
+  swiftshader: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+};
+
+const STATIC = { "/viewer/": ROOT, "/render/": ROOT, "/core/": ROOT, "/examples/": ROOT, "/shot/": ROOT, "/assets/": ASSETS_DIR };
+const TYPES = {
+  ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".webp": "image/webp",
+  ".glb": "model/gltf-binary", ".frag": "text/plain", ".f16": "application/octet-stream", ".css": "text/css",
+};
+const FORMATS = { webp: "image/webp", png: "image/png", jpeg: "image/jpeg", jpg: "image/jpeg" };
+
+// -- rendering pages -------------------------------------------------------------------------
+
+class PagePool {
+  constructor(browser, size) {
+    this.browser = browser;
+    this.size = size;
+    this.idle = [];
+    this.waiting = [];
+    this.count = 0;
+  }
+
+  async acquire() {
+    if (this.idle.length) return this.idle.pop();
+    if (this.count < this.size) {
+      this.count++;
+      const page = await this.browser.newPage();
+      page.on("pageerror", e => console.error("page error:", e.message));
+      await page.goto(`http://127.0.0.1:${PORT}/shot/page.html`);
+      await page.waitForFunction("window.shotReady === true");
+      return page;
+    }
+    return new Promise(resolve => this.waiting.push(resolve));
+  }
+
+  release(page) {
+    const next = this.waiting.shift();
+    if (next) next(page);
+    else this.idle.push(page);
+  }
+
+  async render(params) {
+    const page = await this.acquire();
+    try {
+      return await page.evaluate(p => window.renderShot(p), params);
+    } finally {
+      this.release(page);
+    }
+  }
+}
+
+// -- request handling ------------------------------------------------------------------------
+
+function shotParams(query) {
+  const num = (name, fallback, min, max) => {
+    const v = query.has(name) ? Number(query.get(name)) : fallback;
+    if (!Number.isFinite(v) || v < min || v > max) throw new RangeError(`${name} must be between ${min} and ${max}`);
+    return v;
+  };
+  const format = (query.get("format") ?? "webp").toLowerCase();
+  if (!FORMATS[format]) throw new RangeError("format must be webp, png or jpeg");
+  const width = Math.round(num("width", 1280, 16, 7680));
+  const height = Math.round(num("height", 720, 16, 4320));
+  if (width * height > MAX_PIXELS) throw new RangeError(`at most ${MAX_PIXELS} pixels`);
+  const hex = query.get("background");
+  if (hex && !/^[0-9a-fA-F]{6}$/.test(hex)) throw new RangeError("background must be a 6-digit hex color");
+  const background = hex ? [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1) : [0, 0, 0, 0];
+  const params = {
+    width, height, type: FORMATS[format], quality: num("quality", 0.92, 0, 1), background,
+    yaw: num("yaw", 0, -360, 360), pitch: num("pitch", 0, -90, 90), zoom: num("zoom", 1, 0.2, 5),
+  };
+  if (query.get("inspect")) return { ...params, inspect: query.get("inspect") };
+  const weapon = query.get("weapon");
+  if (!weapon || !/^[a-z0-9_]+$/.test(weapon)) throw new RangeError("weapon (e.g. weapon_ak47) or inspect is required");
+  const paint = query.get("paint") ?? "";
+  if (paint && !/^[a-z0-9_-]+$/.test(paint)) throw new RangeError("bad paint name");
+  const variant = query.get("variant") ?? undefined;
+  if (variant && variant !== "hd" && variant !== "legacy") throw new RangeError("variant must be hd or legacy");
+  return { ...params, weapon, paint: paint || null, variant, seed: Math.round(num("seed", 0, 0, 100000)), wear: num("wear", 0, 0, 1) };
+}
+
+const buckets = new Map();
+function allow(ip) {
+  const now = Date.now();
+  const b = buckets.get(ip) ?? { tokens: RATE_PER_MINUTE, at: now };
+  b.tokens = Math.min(RATE_PER_MINUTE, b.tokens + ((now - b.at) / 60000) * RATE_PER_MINUTE);
+  b.at = now;
+  buckets.set(ip, b);
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
+async function assetsVersion() {
+  try {
+    return String((await stat(join(ASSETS_DIR, "index.json"))).mtimeMs);
+  } catch {
+    return "none";
+  }
+}
+
+async function handleShot(req, res, query, pool) {
+  const params = shotParams(query);
+  const key = createHash("sha1").update(JSON.stringify(params) + (await assetsVersion())).digest("hex");
+  const file = join(CACHE_DIR, key.slice(0, 2), `${key}.${params.type.split("/")[1]}`);
+  try {
+    const cached = await readFile(file);
+    return send(res, 200, cached, params.type, { "X-Cache": "hit" });
+  } catch { /* not cached */ }
+
+  if (!allow(req.socket.remoteAddress)) return send(res, 429, JSON.stringify({ error: "rate limited, retry later" }), "application/json", { "Retry-After": "10" });
+  const started = Date.now();
+  const result = await pool.render(params);
+  const image = Buffer.from(result.image, "base64");
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, image);
+  send(res, 200, image, params.type, { "X-Cache": "miss", "X-Render-Ms": String(Date.now() - started) });
+}
+
+function send(res, status, body, type, headers = {}) {
+  res.writeHead(status, {
+    "Content-Type": type,
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": status === 200 ? "public, max-age=86400" : "no-store",
+    ...headers,
+  });
+  res.end(body);
+}
+
+async function serveStatic(req, res, path) {
+  const prefix = Object.keys(STATIC).find(p => path.startsWith(p));
+  if (!prefix) return send(res, 404, "not found", "text/plain");
+  const base = STATIC[prefix];
+  const relative = prefix === "/assets/" ? path.slice(prefix.length) : path.slice(1);
+  const file = normalize(join(base, decodeURIComponent(relative)));
+  if (!file.startsWith(base)) return send(res, 403, "forbidden", "text/plain");
+  try {
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error("not a file");
+    // Asset files are named by content: they can be cached forever. Code and indexes revalidate.
+    const immutable = /\/(textures|meshes)\//.test(file);
+    res.writeHead(200, {
+      "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
+      "Content-Length": info.size,
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "public, max-age=300",
+    });
+    createReadStream(file).pipe(res);
+  } catch {
+    send(res, 404, "not found", "text/plain");
+  }
+}
+
+async function main() {
+  await mkdir(CACHE_DIR, { recursive: true });
+  const browser = await chromium.launch({ args: GPU_ARGS[process.env.GPU ?? "vulkan"] ?? GPU_ARGS.vulkan });
+  const pool = new PagePool(browser, PAGES);
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    try {
+      if (url.pathname === "/v1/shot") return await handleShot(req, res, url.searchParams, pool);
+      if (url.pathname === "/v1/health") return send(res, 200, JSON.stringify({ ok: true, pages: pool.count }), "application/json");
+      if (url.pathname === "/") return send(res, 302, "", "text/plain", { Location: "/examples/explorer/" });
+      return await serveStatic(req, res, url.pathname);
+    } catch (e) {
+      const status = e instanceof RangeError ? 400 : /HTTP 404|unknown weapon/.test(e.message) ? 404 : 500;
+      if (status === 500) console.error(e);
+      send(res, status, JSON.stringify({ error: e.message }), "application/json");
+    }
+  });
+  server.listen(PORT, () => console.log(`skin-engine listening on :${PORT} (assets: ${ASSETS_DIR})`));
+}
+
+main();

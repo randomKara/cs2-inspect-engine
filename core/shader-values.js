@@ -20,7 +20,7 @@ const vec = (v, n) => {
   const a = Array.isArray(v) ? v : [v ?? 0];
   return Array.from({ length: n }, (_, i) => a[i] ?? 0);
 };
-const num = v => (Array.isArray(v) ? v[0] : v) ?? 0;
+const num = v => Number((Array.isArray(v) ? v[0] : v) ?? 0);
 
 /**
  * How the weapon's size scales the pattern. The compiled shader has two variants of

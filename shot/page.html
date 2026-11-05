@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>skin-engine shot page</title>
+<style>html, body { margin: 0; background: transparent; } canvas { display: block; }</style>
+</head>
+<body>
+<canvas id="canvas" width="1280" height="720"></canvas>
+<script type="module">
+  // Loaded by the screenshot service in headless Chromium: the same engine as the viewer,
+  // driven by window.renderShot(params), which returns the image as base64.
+  import { SkinEngine } from "../render/engine.js";
+  import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
+
+  const canvas = document.getElementById("canvas");
+  let engine = null;
+
+  async function toBase64(blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  }
+
+  window.renderShot = async params => {
+    canvas.width = params.width;
+    canvas.height = params.height;
+    engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", preserveDrawingBuffer: true });
+    const item = params.inspect
+      ? itemFromInspect(decodeInspectLink(params.inspect), await engine.fetchJson("index.json"))
+      : params;
+    const loaded = engine.item;
+    if (loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && !params.variant) await engine.setItem(item);
+    else await engine.load({ ...item, variant: params.variant });
+    engine.renderer.background = params.background;
+    engine.setView(params);
+    engine.render();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, params.type, params.quality));
+    return { image: await toBase64(blob), item: { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear } };
+  };
+  window.shotReady = true;
+</script>
+</body>
+</html>

@@ -184,6 +184,7 @@ export class WeaponRenderer {
     this.program = compileProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER, "weapon");
     this.exposure = 1.0;
     this.debug = 0;
+    this.background = [0, 0, 0, 0];  // premultiplied RGBA; transparent by default
   }
 
   /**
@@ -197,7 +198,7 @@ export class WeaponRenderer {
     gl.viewport(0, 0, viewport[0], viewport[1]);
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
-    gl.clearColor(0, 0, 0, 0);
+    gl.clearColor(...this.background);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(program);
 

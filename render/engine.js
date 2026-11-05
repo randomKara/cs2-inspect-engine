@@ -204,24 +204,58 @@ export class SkinEngine {
     const size = vec3.sub(bounds.max, bounds.min);
     this.orbit.target = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
     this.orbit.radius = vec3.length(size) / 2;
+    this.orbit.size = size;
     const thin = size.indexOf(Math.min(...size));
     // yaw 0 looks along -z; turn so that the thinnest axis faces the camera.
     this.orbit.yaw = thin === 0 ? Math.PI / 2 : 0;
     this.orbit.pitch = 0.08;
-    this.orbit.distance = this.orbit.radius / Math.tan(this.orbit.fov / 2) * 0.8;
+    this.fit();
+  }
+
+  /** Distance at which the box fills the view with a small margin, for the current angles. */
+  fit(margin = 1.12) {
+    const { right, up, forward } = this.basis();
+    const half = this.orbit.size.map(v => v / 2);
+    const extent = axis => half.reduce((sum, h, i) => sum + Math.abs(axis[i]) * h, 0);
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const tanY = Math.tan(this.verticalFov() / 2);
+    const distance = Math.max(extent(right) / (tanY * aspect), extent(up) / tanY);
+    this.orbit.distance = distance * margin + extent(forward);
+  }
+
+  verticalFov() {
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const fov = this.orbit.fov;
+    return aspect < 1 ? 2 * Math.atan(Math.tan(fov / 2) / aspect) : fov;
+  }
+
+  basis() {
+    const { yaw, pitch } = this.orbit;
+    const forward = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+    const right = vec3.normalize(vec3.cross([0, 1, 0], forward));
+    return { forward, right, up: vec3.cross(forward, right) };
+  }
+
+  /**
+   * Sets the view relative to the default side framing: yaw and pitch in degrees,
+   * zoom > 1 moves closer. Used by the screenshot service for repeatable angles.
+   */
+  setView({ yaw = 0, pitch = 0, zoom = 1 } = {}) {
+    this.frame();
+    this.orbit.yaw += (yaw * Math.PI) / 180;
+    this.orbit.pitch = Math.max(-1.5, Math.min(1.5, this.orbit.pitch + (pitch * Math.PI) / 180));
+    this.fit();
+    this.orbit.distance /= zoom;
   }
 
   camera() {
-    const { yaw, pitch, distance, target, fov } = this.orbit;
-    const dir = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
-    const position = vec3.add(target, vec3.scale(dir, distance));
-    const forward = vec3.normalize(dir);
-    const right = vec3.normalize(vec3.cross([0, 1, 0], forward));
-    const up = vec3.cross(forward, right);
+    const { distance, target } = this.orbit;
+    const { forward, right, up } = this.basis();
+    const position = vec3.add(target, vec3.scale(forward, distance));
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const radius = this.orbit.radius ?? 1;
     const near = Math.max(0.01, distance - radius * 2);
-    const proj = perspective(aspect < 1 ? 2 * Math.atan(Math.tan(fov / 2) / aspect) : fov, aspect, near, distance + radius * 2);
+    const proj = perspective(this.verticalFov(), aspect, near, distance + radius * 2);
     return { viewProjection: multiply(proj, lookAt(position, target)), position, basis: [right, up, forward] };
   }
 
