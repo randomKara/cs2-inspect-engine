@@ -65,6 +65,8 @@ def build_variants(vpk, weapon, glb_path, materials):
 
     variants = {}
     for prim, (_, material_path, _) in pairs:
+        if not len(prim["indices"]):  # emptied (e.g. spare ammunition removed)
+            continue
         variant = "legacy" if "legacy" in prim["mesh"] else "hd"
         material = materials[material_path]
         inputs_path = material.attributes.get("composite_inputs")

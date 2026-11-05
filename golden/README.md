@@ -39,8 +39,17 @@ Working on the test server (GTX 1060, driver 535), first run on 2026-11-05:
 - 200 captures of the 97 pattern-based skins listed in the CSPatterns guide (two seeds each),
   compared side by side with the engine's renders.
 
+- gloves: two finishes of each of the eight glove types, and one finish across five wear values;
+- charms: eight charms at patterns 1000 and 90000 (links carry the charm in the keychain slot of
+  the item `keychain`, defindex 1355: `encodeInspectLink({ defindex: 1355, keychains: [...] })`).
+
 What the captures fixed so far: inverted recipe conditions (`m_bPassWhenTrue`), the weapon scale
-per shader stage (`g_flUvScale1` vs `g_flWeaponLength1 / 36`), iridescence, the diffuse ambient.
+per shader stage (`g_flUvScale1` vs `g_flWeaponLength1 / 36`), iridescence, the lighting (a
+procedural environment, calibrated on the mean color of six weapons), the glove wear curve and
+tint colors, the charms' view and their pattern-driven colors, glitter.
+
+Comparing: render the same items with the shot service (`/v1/shot`, same seed and wear; for
+weapons `span = length^0.555 / 0.609` matches the game's framing) and put them side by side.
 
 ## Running it
 
