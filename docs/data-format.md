@@ -96,8 +96,12 @@ A value that is not a texture is a number, a boolean or an array of numbers.
   `g_tColor`, `g_tNormal`, `g_tAmbientOcclusion`, `g_tMetalness`).
 - `compositeInputs`: the values of the material named by the render material's
   `composite_inputs` attribute: masks, AO/cavity, size factors.
-- `view` (items the pipeline poses: gloves, charms, Dual Berettas): `{front, up}`, the camera
-  looks along `-front` with `up` up; other items are framed from their shape.
+- `view` (items the pipeline poses): `{front, up}`, the camera looks along `-front` with `up` up;
+  other items are framed from their shape. The poses: knives upright, handle down (as the game
+  reveals a new item), the Karambit and Talon twice (both faces), the Shadow Daggers side by
+  side; gloves in their game "icon_pose" (skinned from the model's skeleton), each stood up from
+  its hand's bones, backs facing the camera, thumbs inwards, no hand or arm; charms hanging;
+  the Dual Berettas as a crossed pair.
 - `camera`: the game's inventory-icon camera (Source coordinates), kept for a future
   "inventory" view.
 

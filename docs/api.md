@@ -23,6 +23,7 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `wear` | float, 0–1 |
 | `variant` | `hd` or `legacy`; default: `legacy` for legacy paints when the weapon has it |
 | `inspect` | an inspect link carrying the item data; replaces weapon, paint, seed and wear |
+| `background` | `studio`, `night`, `dusk`, `forest`, `light`, a `#hex` color, or `transparent` (default: the page shows through); can change at any time |
 | `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones) |
 
 Changing `seed` or `wear` re-paints without loading anything. Attributes set together
@@ -104,7 +105,7 @@ GET /v1/health
 | `yaw`, `pitch` | 0 | degrees, relative to the side view |
 | `zoom` | 1 | > 1 is closer |
 | `span` | | view width in model units (meters): same framing for every weapon, as the game's inspect view |
-| `background` | transparent | 6-digit hex color |
+| `background` | transparent | 6-digit hex color, or a preset: `studio`, `night`, `dusk`, `forest`, `light` (viewer/backgrounds.js) |
 | `debug` | 0 | 1 albedo, 2 roughness, 3 metalness, 4 normals (for checking a port) |
 
 Responses carry `X-Cache: hit | miss` and, for renders, `X-Render-Ms`. Errors are JSON

@@ -6,6 +6,8 @@ FROM mcr.microsoft.com/playwright:v1.47.0-noble
 WORKDIR /app
 COPY shot/package.json shot/
 RUN cd shot && npm install --omit=dev --no-audit --no-fund
+# the engine's modules are ES modules (the server imports viewer/backgrounds.js)
+COPY package.json .
 COPY core core
 COPY render render
 COPY viewer viewer

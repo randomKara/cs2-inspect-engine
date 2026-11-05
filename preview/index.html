@@ -47,6 +47,8 @@
   <label>Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
   <label class="wide">Float <span class="wear"><input id="wearRange" type="range" min="0" max="1" step="0.001"><input id="wear" type="number" min="0" max="1" step="0.001"></span></label>
   <label class="wide">Inspect link <input id="inspect" placeholder="Paste a steam://rungame/730/… link"></label>
+  <label>Background <select id="bg"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
+    <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
   <label>Image <a id="shot" href="#" target="_blank" rel="noopener" style="line-height:32px">Open render</a></label>
 </form>
 
@@ -103,7 +105,9 @@ function apply() {
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
   const q = new URLSearchParams({ weapon: state.weapon, ...(state.paint ? { paint: state.paint } : {}), seed: state.seed, ...(it?.kind === "charm" ? {} : { wear: state.wear }) });
   history.replaceState(null, "", "?" + q);
-  $("shot").href = "../v1/shot?" + q + "&width=1920&height=1080";
+  const bg = $("bg").value;
+  viewer.setAttribute("background", bg);
+  $("shot").href = "../v1/shot?" + q + "&width=1920&height=1080" + (bg === "transparent" ? "" : "&background=" + bg);
   status.className = ""; status.textContent = "Loading…";
 }
 
@@ -125,6 +129,7 @@ $("item").addEventListener("change", () => {
   apply();
 });
 $("paint").addEventListener("change", () => { state.paint = $("paint").value || null; apply(); });
+$("bg").addEventListener("change", apply);
 $("seed").addEventListener("change", () => {
   state.seed = Math.max(0, Math.min(Number($("seed").max), Math.round(Number($("seed").value) || 0)));
   apply();

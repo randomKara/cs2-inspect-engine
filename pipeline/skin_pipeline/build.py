@@ -102,11 +102,14 @@ class Build:
     # -- weapons ----------------------------------------------------------------------------
 
     def build_weapons(self, catalog, names):
-        models = {catalog.weapons[n].model for n in names}
-        todo = [m + "_c" for m in models if not os.path.exists(weapons.glb_path(os.path.join(self.work, "models"), m))]
-        if todo:
-            self.log(f"exporting {len(todo)} models")
-            vrf.export_glb(self.vpk, todo, os.path.join(self.work, "models"))
+        # gloves are exported with their skeleton and animations (posed in their icon pose)
+        for animated in (False, True):
+            folder = os.path.join(self.work, "models_animated" if animated else "models")
+            models = {catalog.weapons[n].model for n in names if (catalog.weapons[n].kind == "gloves") == animated}
+            todo = [m + "_c" for m in models if not os.path.exists(weapons.glb_path(folder, m))]
+            if todo:
+                self.log(f"exporting {len(todo)} models")
+                vrf.export_glb(self.vpk, todo, folder, animations=animated)
         render = {n: weapons.materials_of(self.vpk, catalog.weapons[n].model) + [catalog.weapons[n].material or ""]
                   for n in names}
         render = {n: [m for m in ms if m] for n, ms in render.items()}
@@ -118,7 +121,7 @@ class Build:
         out = {}
         for name in names:
             w = catalog.weapons[name]
-            glb = weapons.glb_path(os.path.join(self.work, "models"), w.model)
+            glb = weapons.glb_path(os.path.join(self.work, "models_animated" if w.kind == "gloves" else "models"), w.model)
             try:
                 variants = weapons.build_variants(self.vpk, w, glb, self.materials)
             except (ValueError, KeyError, FileNotFoundError) as e:

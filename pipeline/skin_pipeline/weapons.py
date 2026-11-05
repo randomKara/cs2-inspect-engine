@@ -1,6 +1,8 @@
 """Weapon models: meshes split into the HD and legacy variants, and the materials of each part."""
 
 import os
+
+import numpy as np
 import re
 
 from . import meshes, vrf
@@ -56,15 +58,20 @@ def build_variants(vpk, weapon, glb_path, materials):
     prims = meshes.model_primitives(glb_path)
     if [len(p["indices"]) for p in prims] != [c for c, _, _ in calls]:
         raise ValueError(f"{weapon.name}: draw calls do not match the exported meshes")
+    bones = None
+    if weapon.kind == "gloves":  # the pose of the gloves' inventory icon: hands open
+        bones = meshes.pose(glb_path, prims, "icon_pose")
     for prim, (_, _, mesh_index) in zip(prims, calls):
         prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
     if weapon.kind == "weapon":
         meshes.drop_stray_ammo(prims)
     pairs = list(zip(prims, calls))
     if weapon.kind == "gloves":
-        pairs = _glove_parts(pairs, materials)
+        pairs = _glove_parts(pairs, materials, bones)
     if weapon.name == "weapon_elite":
         pairs = _dual_pistols(pairs)
+    if is_knife(weapon):
+        pairs = _knife_parts(pairs, mirror=weapon.name in MIRRORED_KNIVES, dagger_pair=weapon.name == "weapon_knife_push")
 
     variants = {}
     for prim, (_, material_path, _) in pairs:
@@ -99,8 +106,36 @@ VIEWS = {
 }
 
 
+# Knives shown twice (both faces): their two sides differ the most.
+MIRRORED_KNIVES = {"weapon_knife_karambit", "weapon_knife_widowmaker"}
+
+
+def is_knife(weapon):
+    return weapon.name.startswith("weapon_knife") or weapon.name == "weapon_bayonet"
+
+
 def view_of(weapon):
+    if is_knife(weapon):
+        return {"front": [0, 0, 1], "up": [0, 1, 0]}  # posed by meshes.pose_knife
     return VIEWS.get(weapon.name) or VIEWS.get(weapon.kind)
+
+
+def _knife_parts(pairs, mirror, dagger_pair=False):
+    """Knives posed upright (meshes.pose_knife), per model variant; the Shadow Daggers side by side."""
+    out = []
+    for mesh in sorted({p["mesh"] for p, _ in pairs}):
+        group = [(p, c) for p, c in pairs if p["mesh"] == mesh]
+        if dagger_pair:
+            posed = meshes.pose_dagger_pair([p for p, _ in group])
+            out += [(piece, group[piece["source"]][1]) for piece in posed]
+            continue
+        # vertical, handle down (as the game reveals a new item); curved blades (Karambit, Talon):
+        # their longest axis runs from the ring to the tip, so they need less turn
+        angle = 70.0 if mirror else 90.0
+        posed = meshes.pose_knife([p for p, _ in group], angle=angle, mirror=mirror, face=1.0 if mirror else -1.0)
+        calls = [c for _, c in group]
+        out += list(zip(posed, calls + calls if mirror else calls))
+    return out
 
 
 def _dual_pistols(pairs):
@@ -115,23 +150,26 @@ def _dual_pistols(pairs):
     return out
 
 
-def _glove_parts(pairs, materials):
-    """Gloves: the detailed (viewmodel) mesh, both gloves plus the bare hands (fingerless gloves
-    show the fingers), posed as in the game's inspect view (meshes.pack_hands).
-    """
+def _glove_parts(pairs, materials, bones):
+    """Gloves: the detailed (viewmodel) mesh, gloves only (no hand or arm), each glove stood up
+    from its hand's bones (meshes.stand_gloves)."""
     names = {p["mesh"] for p, _ in pairs}
     mesh = "viewmodel" if "viewmodel" in names else sorted(names)[0]
-    pairs = [(p, c) for p, c in pairs if p["mesh"] == mesh]
-    # Primitives can span both hands (one material for both arms, a strap of the right glove
-    # drawn on the left one): split them by side, then pose each hand with all its pieces.
-    pieces = [(piece, c) for p, c in pairs for piece in meshes.split_by_side(p)]
-    pieces = [(p, c) for p, c in pieces if len(p["indices"])]
-    is_glove = lambda c: materials[c[1]].attributes.get("composite_target") == "true"
-    hands = [{"gloves": [p for p, c in pieces if p["side"] == side and is_glove(c)],
-              "others": [p for p, c in pieces if p["side"] == side and not is_glove(c)], "side": side}
-             for side in (-1.0, 1.0)]
-    meshes.pack_hands([h for h in hands if h["gloves"]])
-    return [(p, c) for p, c in pieces if len(p["indices"])]
+    kept = [(p, c) for p, c in pairs if p["mesh"] == mesh and len(p["indices"])
+            and materials[c[1]].attributes.get("composite_target") == "true"]
+    # each triangle goes with the hand of its bones (a material can be drawn on both gloves)
+    gloves, out = {"L": [], "R": []}, []
+    for p, call in kept:
+        tris = p["indices"].reshape(-1, 3)
+        side_of = p["sides"][tris[:, 0]]
+        for side in ("L", "R"):
+            mine = tris[side_of == side]
+            if len(mine):
+                piece = {**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")}, "indices": mine.reshape(-1)}
+                gloves[side].append(piece)
+                out.append((piece, call))
+    meshes.stand_gloves(gloves, bones)
+    return out
 
 
 def materials_of(vpk, model):

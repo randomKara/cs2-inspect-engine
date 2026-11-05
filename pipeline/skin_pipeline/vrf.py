@@ -43,10 +43,15 @@ def list_files(vpk, prefix, extensions=None):
     return [line.split(" CRC:")[0] for line in out.splitlines() if " CRC:" in line]
 
 
-def export_glb(vpk, model_paths, out_dir):
-    """Exports models (.vmdl_c paths inside the VPK) to <out_dir>/<path>.glb, without materials or animations."""
+def export_glb(vpk, model_paths, out_dir, animations=False):
+    """Exports models (.vmdl_c paths inside the VPK) to <out_dir>/<path>.glb, without materials.
+
+    With `animations`, the skeleton, skin weights and the model's animations are exported too
+    (gloves: their "icon_pose").
+    """
     os.makedirs(out_dir, exist_ok=True)
-    _run(["-i", vpk, "-f", ",".join(model_paths), "-o", out_dir, "-d", "--gltf_export_format", "glb"])
+    _run(["-i", vpk, "-f", ",".join(model_paths), "-o", out_dir, "-d", "--gltf_export_format", "glb"]
+         + (["--gltf_export_animations"] if animations else []))
 
 
 def resource_blocks(vpk, path):

@@ -5,7 +5,9 @@
  *   <skin-viewer assets="https://.../assets/" weapon="weapon_ak47" paint="aq_oiled" seed="661" wear="0.15"></skin-viewer>
  *
  * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low"),
- * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear).
+ * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear),
+ * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, or
+ * transparent (the default: the page shows through). It can change at any time.
  * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom.
  *
  * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }) when an item is on screen,
@@ -16,20 +18,23 @@
 
 import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
+import { backgroundCss } from "./backgrounds.js";
 
 const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect"];
 
 class SkinViewer extends HTMLElement {
-  static observedAttributes = ["assets", "quality", ...ITEM_ATTRIBUTES];
+  static observedAttributes = ["assets", "quality", "background", ...ITEM_ATTRIBUTES];
 
   constructor() {
     super();
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>
       :host { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; touch-action: none; }
-      canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+      canvas, .backdrop { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      canvas { cursor: grab; }
       canvas:active { cursor: grabbing; }
-    </style><canvas part="canvas"></canvas>`;
+    </style><div class="backdrop" part="backdrop"></div><canvas part="canvas"></canvas>`;
+    this.backdrop = root.querySelector(".backdrop");
     this.canvas = root.querySelector("canvas");
     this.engine = null;
     this.pending = null;
@@ -53,7 +58,11 @@ class SkinViewer extends HTMLElement {
     }, 0);
   }
 
-  attributeChangedCallback() {
+  attributeChangedCallback(name) {
+    if (name === "background") {
+      this.backdrop.style.background = backgroundCss(this.getAttribute("background")) ?? "transparent";
+      return;
+    }
     if (this.isConnected) this.update();
   }
 

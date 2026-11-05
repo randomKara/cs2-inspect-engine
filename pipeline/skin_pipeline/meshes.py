@@ -12,7 +12,7 @@ import struct
 import numpy as np
 
 _COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
-_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
 def read_glb(path):
@@ -66,6 +66,82 @@ def model_primitives(path):
                 "bones": bones,
             })
     return out
+
+
+def _trs(t=(0, 0, 0), r=(0, 0, 0, 1), sc=(1, 1, 1)):
+    """4x4 matrix of a glTF translation, rotation (quaternion x, y, z, w) and scale."""
+    x, y, z, w = r
+    rot = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+    m = np.eye(4)
+    m[:3, :3] = rot * np.asarray(sc)
+    m[:3, 3] = t
+    return m
+
+
+def pose(path, primitives, animation):
+    """Bakes a pose into the primitives of a skinned .glb (exported with its animations): the
+    first frame of `animation` (e.g. the gloves' "icon_pose", the pose of their inventory icon)
+    is applied to positions, normals and tangents by linear blend skinning.
+    primitives: model_primitives(path), in the same order.
+    Returns the posed bones: name -> 4x4 world matrix.
+    """
+    doc, binary = read_glb(path)
+    anim = next((a for a in doc.get("animations", []) if a.get("name") == animation), None)
+    if anim is None:
+        raise ValueError(f"{path}: no animation {animation!r}")
+    nodes = doc["nodes"]
+    trs = [{"t": n.get("translation", [0, 0, 0]), "r": n.get("rotation", [0, 0, 0, 1]), "s": n.get("scale", [1, 1, 1])}
+           for n in nodes]
+    for channel in anim["channels"]:
+        value = accessor(doc, binary, anim["samplers"][channel["sampler"]]["output"])[0]
+        key = {"translation": "t", "rotation": "r", "scale": "s"}.get(channel["target"]["path"])
+        if key:
+            trs[channel["target"]["node"]][key] = value.tolist()
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    world = {}
+
+    def world_of(i):
+        if i not in world:
+            local = np.array(nodes[i]["matrix"]).reshape(4, 4).T if "matrix" in nodes[i] else _trs(trs[i]["t"], trs[i]["r"], trs[i]["s"])
+            world[i] = world_of(parent[i]) @ local if i in parent else local
+        return world[i]
+
+    skin_of_mesh = {n["mesh"]: n["skin"] for n in nodes if "mesh" in n and "skin" in n}
+    k = 0
+    for mesh_index, mesh in enumerate(doc["meshes"]):
+        skin = doc["skins"][skin_of_mesh[mesh_index]] if mesh_index in skin_of_mesh else None
+        if skin:
+            inverse = accessor(doc, binary, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+            joints = np.stack([world_of(j) @ inverse[n] for n, j in enumerate(skin["joints"])])
+        for prim in mesh["primitives"]:
+            p = primitives[k]
+            k += 1
+            a = prim["attributes"]
+            if not skin or "JOINTS_0" not in a:
+                continue
+            idx = accessor(doc, binary, a["JOINTS_0"]).astype(np.int64)
+            w = accessor(doc, binary, a["WEIGHTS_0"]).astype(np.float64)
+            if doc["accessors"][a["WEIGHTS_0"]]["componentType"] != 5126:
+                w = w / np.iinfo(_COMPONENT[doc["accessors"][a["WEIGHTS_0"]]["componentType"]]).max
+            w = w / np.maximum(w.sum(axis=1, keepdims=True), 1e-9)
+            # which side of the body each vertex belongs to (its main bone: "hand_L", "finger_index_0_R"...)
+            names = [nodes[j].get("name", "") for j in skin["joints"]]
+            main = idx[np.arange(len(idx)), w.argmax(axis=1)]
+            p["sides"] = np.array(["L" if "_L" in names[j] else "R" if "_R" in names[j] else "" for j in main])
+            m = np.einsum("vk,vkij->vij", w, joints[idx])           # one blended matrix per vertex
+            pos = np.concatenate([p["positions"], np.ones((len(p["positions"]), 1))], axis=1)
+            p["positions"] = np.einsum("vij,vj->vi", m, pos)[:, :3].astype(np.float32)
+            rot = m[:, :3, :3]
+            n = np.einsum("vij,vj->vi", rot, p["normals"])
+            p["normals"] = (n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)).astype(np.float32)
+            t = np.einsum("vij,vj->vi", rot, p["tangents"][:, :3])
+            t = t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+            p["tangents"] = np.concatenate([t, p["tangents"][:, 3:]], axis=1).astype(np.float32)
+    return {n["name"]: world_of(i) for i, n in enumerate(nodes) if "name" in n}
 
 
 _AMMO_BONE = re.compile(r"^(shell|bullet|round|ammo|cartridge)\d*$", re.I)
@@ -141,37 +217,43 @@ def split_by_side(primitive, x=0.0):
     return pieces
 
 
-def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.04):
-    """Shows the hands fingers up, the backs of both facing the camera (+z), thumbs towards the
-    centre, side by side, `gap` apart.
+def stand_gloves(gloves, bones, gap=0.025, thumb=20.0):
+    """Shows a pair of gloves as product shots do: each upright (wrist to middle finger along +y),
+    its back facing the camera (+z), thumbs towards the centre and turned `thumb` degrees towards
+    the camera, the left glove on the left.
 
-    hands: one {"gloves": [...], "others": [...], "side": -1 | 1} per hand; the gloves set the transform, the
-    others (bare hand and arm) are cut `wrist` x the glove's height below the glove.
-    The rest pose has the arms hanging down, palms facing each other: each hand is turned half
-    a turn around z, then `turn` degrees around y (the other way for the right hand), about the
-    glove's centre, and moved along x.
+    gloves: {"L": [primitives], "R": [primitives]}; bones: posed bone matrices (pose()). Each
+    glove is placed from its hand's bones: the wrist ("hand_L"), the middle finger's last joint,
+    and the index and little finger bases, which give its width.
     """
-    glove_points = lambda h: np.concatenate([g["positions"][np.unique(g["indices"])] for g in h["gloves"]])
-    for hand in hands:
-        # the two hands turn opposite ways: both show their back, thumbs towards the centre
-        rotation = _rotation(1, turn if hand.get("side", -1) < 0 else -turn) @ _rotation(2, 180.0)
-        parts = hand["gloves"] + hand["others"]
-        used = glove_points(hand)
-        centre = (used.min(axis=0) + used.max(axis=0)) / 2
+    at = lambda name: np.asarray(bones[name])[:3, 3]
+    placed = {}
+    for side, parts in gloves.items():
+        if not parts:
+            continue
+        wrist, tip = at(f"hand_{side}"), at(f"finger_middle_2_{side}")
+        up = tip - wrist
+        up /= np.linalg.norm(up)
+        across = at(f"finger_index_0_{side}") - at(f"finger_pinky_0_{side}")  # towards the thumb
+        across -= up * across.dot(up)
+        across /= np.linalg.norm(across)
+        source = np.stack([across, up, np.cross(across, up)], axis=1)
+        # thumbs towards the centre: the left glove's thumb points right (+x), the right one's left
+        target_across = np.array([1.0, 0.0, 0.0]) if side == "L" else np.array([-1.0, 0.0, 0.0])
+        target_up = np.array([0.0, 1.0, 0.0])
+        target = np.stack([target_across, target_up, np.cross(target_across, target_up)], axis=1)
+        # then turned around the vertical so the thumb side comes towards the camera
+        rotation = (_rotation(1, thumb if side == "L" else -thumb) @ target @ source.T).astype(np.float32)
         for p in parts:
-            p["positions"] = (p["positions"] - centre) @ rotation.T + centre
-            p["normals"] = p["normals"] @ rotation.T
-            p["tangents"] = np.concatenate([p["tangents"][:, :3] @ rotation.T, p["tangents"][:, 3:]], axis=1)
-        used = glove_points(hand)
-        bottom = used[:, 1].min() - wrist * (used[:, 1].max() - used[:, 1].min())
-        for p in hand["others"]:
-            tris = p["indices"].reshape(-1, 3)
-            p["indices"] = tris[(p["positions"][tris, 1] >= bottom).all(axis=1)].reshape(-1)
-        # the model's right hand (x < 0, facing away) goes on the right of the screen, and the left one on the left
-        lo, hi = used[:, 0].min(), used[:, 0].max()
-        shift = lo - gap / 2 if hand.get("side", -1) < 0 else hi + gap / 2
+            _transform(p, rotation, wrist.astype(np.float32), np.zeros(3, np.float32))
+        used = np.concatenate([p["positions"][np.unique(p["indices"])] for p in parts])
+        placed[side] = (parts, used)
+    # side by side, bottoms aligned, `gap` apart
+    for side, (parts, used) in placed.items():
+        lo, hi = used.min(axis=0), used.max(axis=0)
+        shift = np.array([hi[0] + gap / 2 if side == "L" else lo[0] - gap / 2, lo[1], (lo[2] + hi[2]) / 2], np.float32)
         for p in parts:
-            p["positions"][:, 0] -= shift
+            p["positions"] -= shift
 
 
 def _transform(p, rotation, origin, offset):
@@ -202,6 +284,76 @@ def pose_pair(primitives, tilt=14.0):
         for g in guns:
             _transform(g, rotation, centre, offset)
     return halves
+
+
+def pose_knife(primitives, angle=90.0, mirror=False, gap=0.08, face=1.0, tip="far"):
+    """Knives as the game reveals a new item: the blade pointing up at `angle` degrees above
+    horizontal (90 = vertical, handle down), the camera looking along -z at one face (`face`, +1
+    or -1: which of the two sides of the thinnest axis). With `mirror` (Karambit, Talon), a copy turned half a turn around the vertical
+    axis stands on the right, so both faces show. Returns the primitives (copies appended).
+
+    The blade is the end of the longest axis farther from the origin (models hold the knife at
+    the grip).
+    """
+    points = np.concatenate([p["positions"][np.unique(p["indices"])] for p in primitives])
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    size = hi - lo
+    long, thin = int(np.argmax(size)), int(np.argmin(size))
+    axis = lambda i, sign=1.0: np.eye(3, dtype=np.float64)[i] * sign
+    if tip == "narrow":  # the tip is the end where the knife is narrowest
+        span = hi[long] - lo[long]
+        width = lambda sel: np.ptp(points[sel], axis=0)[[i for i in range(3) if i != long]].max() if sel.any() else 0.0
+        top, bottom = points[:, long] > hi[long] - 0.15 * span, points[:, long] < lo[long] + 0.15 * span
+        sign = 1.0 if width(top) <= width(bottom) else -1.0
+    else:  # the tip is the end farther from the origin (models hold the knife at the grip)
+        sign = 1.0 if abs(hi[long]) >= abs(lo[long]) else -1.0
+    blade = axis(long, sign)
+    towards_viewer = axis(thin, -face)
+    side = np.cross(towards_viewer, blade)
+    a = np.radians(angle)
+    blade_to = np.array([-np.cos(a), np.sin(a), 0.0])
+    viewer_to = np.array([0.0, 0.0, 1.0])
+    side_to = np.cross(viewer_to, blade_to)
+    rotation = (np.stack([blade_to, side_to, viewer_to], axis=1) @ np.stack([blade, side, towards_viewer], axis=0)).astype(np.float32)
+    centre = ((lo + hi) / 2).astype(np.float32)
+    for p in primitives:
+        _transform(p, rotation, centre, np.zeros(3, np.float32))
+    if not mirror:
+        return primitives
+    points = np.concatenate([p["positions"][np.unique(p["indices"])] for p in primitives])
+    width = points[:, 0].max() - points[:, 0].min()
+    turn = _rotation(1, 180.0)
+    copies = []
+    for p in primitives:
+        q = {**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")}}
+        _transform(q, turn, np.zeros(3, np.float32), np.array([width * (1 + gap), 0, 0], np.float32))
+        copies.append(q)
+    return primitives + copies
+
+
+def pose_dagger_pair(primitives, gap=0.15):
+    """Shadow Daggers: the model holds two daggers, one bone each. Each is posed upright on its
+    own (pose_knife, the tip being the narrow end: the handle is a wide T), then they stand side
+    by side. Each returned piece has "source": the index of the primitive it comes from.
+    """
+    daggers = {}
+    for source, p in enumerate(primitives):
+        tris = p["indices"].reshape(-1, 3)
+        bone_of = p["bones"][tris[:, 0]] if p["bones"] is not None else np.zeros(len(tris), int)
+        for bone in np.unique(bone_of):
+            daggers.setdefault(int(bone), []).append({**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")},
+                                                      "indices": tris[bone_of == bone].reshape(-1), "source": source})
+    x = 0.0
+    out = []
+    for group in daggers.values():
+        pose_knife(group, tip="narrow")
+        pts = np.concatenate([p["positions"][np.unique(p["indices"])] for p in group])
+        shift = np.array([pts[:, 0].min() - x, 0, 0], np.float32)
+        for p in group:
+            p["positions"] -= shift
+        x += (pts[:, 0].max() - pts[:, 0].min()) * (1 + gap)
+        out += group
+    return out
 
 
 def _snorm8(v):

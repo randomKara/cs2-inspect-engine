@@ -24,6 +24,7 @@ import { createServer } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { BACKGROUNDS } from "../viewer/backgrounds.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.PORT ?? 8080);
@@ -46,6 +47,7 @@ const FORMATS = { webp: "image/webp", png: "image/png", jpeg: "image/jpeg", jpg:
 
 // -- rendering pages -------------------------------------------------------------------------
 
+const BACKGROUND_PRESETS = Object.keys(BACKGROUNDS);
 const RENDERS_PER_PAGE = Number(process.env.RENDERS_PER_PAGE ?? 50);
 
 class PagePool {
@@ -114,11 +116,13 @@ function shotParams(query) {
   const width = Math.round(num("width", 1280, 16, 7680));
   const height = Math.round(num("height", 720, 16, 4320));
   if (width * height > MAX_PIXELS) throw new RangeError(`at most ${MAX_PIXELS} pixels`);
+  // a 6-digit hex color, or a preset painted under the render (viewer/backgrounds.js)
   const hex = query.get("background");
-  if (hex && !/^[0-9a-fA-F]{6}$/.test(hex)) throw new RangeError("background must be a 6-digit hex color");
-  const background = hex ? [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1) : [0, 0, 0, 0];
+  const preset = hex && BACKGROUND_PRESETS.includes(hex) ? hex : null;
+  if (hex && !preset && !/^[0-9a-fA-F]{6}$/.test(hex)) throw new RangeError(`background must be a 6-digit hex color or one of ${BACKGROUND_PRESETS.join(", ")}`);
+  const background = hex && !preset ? [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1) : [0, 0, 0, 0];
   const params = {
-    width, height, type: FORMATS[format], quality: num("quality", 0.92, 0, 1), background,
+    width, height, type: FORMATS[format], quality: num("quality", 0.92, 0, 1), background, backdrop: preset,
     yaw: num("yaw", 0, -360, 360), pitch: num("pitch", 0, -90, 90), zoom: num("zoom", 1, 0.2, 5),
   };
   if (query.has("span")) params.span = num("span", 1, 0.05, 20);
