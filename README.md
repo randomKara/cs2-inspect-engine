@@ -63,7 +63,7 @@ docker build -f shot/Dockerfile -t skin-engine-shot .
 ASSETS_DIR=./assets PORT=8080 ./shot/run.sh
 open http://localhost:8080/examples/explorer/
 
-# Tests (Node 20+, no install needed)
+# Tests (Node 20+ and Python 3, no install needed)
 npm test
 ```
 

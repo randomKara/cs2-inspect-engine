@@ -17,7 +17,7 @@ Guidance for agents working in this repository. Read README.md and docs/ first.
 ## Commands
 
 ```bash
-npm test                                         # unit tests of core/ (node --test)
+npm test                                         # unit tests of core/ (node --test) and pipeline parsers (unittest)
 CS2_DIR=… VRF_DIR=… DOCKER="sudo docker" ./pipeline/build.sh [shaders|assets] [--weapons a] [--paints b]
 docker build -f shot/Dockerfile -t skin-engine-shot . && ASSETS_DIR=./assets ./shot/run.sh
 python3 -m http.server 8765    # then /examples/explorer/ (needs assets/)
