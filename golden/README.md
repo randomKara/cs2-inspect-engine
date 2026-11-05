@@ -77,3 +77,10 @@ Notes: the CS2 window may open off-screen (`xdotool windowmove <id> 0 0`); close
 once. CS2 keeps the GPU busy: a screenshot service on the same GPU can lose its WebGL context
 (the service recovers by itself). Running CS2 on the acceptor 3 account likely takes over that
 account's game session while it runs.
+
+## Scene backgrounds
+
+`capture_bg.py` captures what the game shows behind an inspected item: each vanity map seen from
+its inspect camera (`[PR#]cam_0`), without the menu's characters. Launch CS2 with
+`-console +con_enable 1`, then `python3 capture_bg.py cams.json out_dir` in the container (about
+70 s a map), and copy the images to `$WORK_DIR/scene_captures/` before `build.sh environments`.

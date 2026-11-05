@@ -258,7 +258,9 @@ export class SkinEngine {
         offset += width * height * 3 * 2;
         return { data, width, height };
       });
-      return { env: createMipChainTexture(this.gl, levels), image: createTexture(this.gl, bitmap, { srgb: false, mipmaps: false }), levels: levels.length };
+      const photo = entry.imageKind === "photo";
+      return { env: createMipChainTexture(this.gl, levels), image: createTexture(this.gl, bitmap, { srgb: false, mipmaps: photo }),
+        levels: levels.length, photo, imageAspect: bitmap.width / bitmap.height };
     });
     this.renderer.envMap = map;
     this.render();
@@ -452,7 +454,6 @@ export class SkinEngine {
     // the box seen from the pivot: its half size on each axis, round the pivot
     this.orbit.size = [0, 1, 2].map(i => 2 * Math.max(bounds.max[i] - pivot[i], pivot[i] - bounds.min[i]));
     this.orbit.crop = { x: 0, y: 0, zoom: 1 };
-    this.orbit.free = null;
     this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
     this.fit();
@@ -521,31 +522,26 @@ export class SkinEngine {
 
   /** Camera axes for the orbit angles, in the weapon's frame (front = side view, up = screen up). */
   /**
-   * Turns the item in front of the camera, by (dx, dy) radians about the screen's vertical and
-   * horizontal axes (a drag right turns its front to the right, a drag down tips its top towards
-   * the viewer), with no limit: it can be turned upside down. The lights and the backdrop stay
-   * where they are, as in the game's inspect view.
+   * Turns the item in front of the camera, as the game's inspect view does: a drag across turns
+   * it round its own vertical axis, a drag up or down tips it towards or away from the viewer,
+   * with no limit (it can be turned upside down) and never rolled sideways. dx, dy in radians;
+   * upside down, a drag right still turns the side facing the viewer to the right. The lights
+   * and the backdrop stay where they are.
    */
   turn(dx, dy) {
-    let { right, up, forward } = this.basis();
-    const rotate = (v, axis, angle) => vec3.add(vec3.add(vec3.scale(v, Math.cos(angle)), vec3.scale(vec3.cross(axis, v), Math.sin(angle))),
-      vec3.scale(axis, vec3.dot(axis, v) * (1 - Math.cos(angle))));
-    // the camera goes round the other way
-    forward = rotate(forward, up, -dx);
-    right = rotate(right, up, -dx);
-    forward = rotate(forward, right, -dy);
-    up = vec3.normalize(vec3.cross(forward, right));
-    right = vec3.normalize(vec3.cross(up, forward));
-    this.orbit.free = { right, up, forward: vec3.normalize(forward) };
+    this.orbit.pitch += dy;
+    this.orbit.yaw -= dx * (Math.cos(this.orbit.pitch) >= 0 ? 1 : -1);
   }
 
   basis() {
-    if (this.orbit.free) return this.orbit.free;
+    // turn (yaw) round the item's up axis, then tip (pitch) round the screen's horizontal axis:
+    // any angles, never a roll
     const { yaw, pitch, front = [0, 0, 1], up: frameUp = [0, 1, 0] } = this.orbit;
     const side = vec3.cross(frameUp, front);
-    const forward = vec3.add(vec3.add(vec3.scale(front, Math.cos(yaw) * Math.cos(pitch)), vec3.scale(side, Math.sin(yaw) * Math.cos(pitch))), vec3.scale(frameUp, Math.sin(pitch)));
-    const right = vec3.normalize(vec3.cross(frameUp, forward));
-    return { forward, right, up: vec3.cross(forward, right) };
+    const turned = vec3.add(vec3.scale(front, Math.cos(yaw)), vec3.scale(side, Math.sin(yaw)));
+    const forward = vec3.normalize(vec3.add(vec3.scale(turned, Math.cos(pitch)), vec3.scale(frameUp, Math.sin(pitch))));
+    const up = vec3.normalize(vec3.sub(vec3.scale(frameUp, Math.cos(pitch)), vec3.scale(turned, Math.sin(pitch))));
+    return { forward, right: vec3.normalize(vec3.cross(up, forward)), up };
   }
 
   /**
@@ -554,9 +550,8 @@ export class SkinEngine {
    */
   setView({ yaw = 0, pitch = 0, zoom = 1, span } = {}) {
     this.frame();
-    this.orbit.free = null;
     this.orbit.yaw += (yaw * Math.PI) / 180;
-    this.orbit.pitch = Math.max(-1.5, Math.min(1.5, this.orbit.pitch + (pitch * Math.PI) / 180));
+    this.orbit.pitch += (pitch * Math.PI) / 180;
     this.fit();
     if (span) {
       // Fixed framing: the view is `span` model units wide whatever the weapon, like the game's

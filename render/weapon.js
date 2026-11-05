@@ -601,9 +601,16 @@ in vec2 vNdc;
 uniform sampler2D tSky;
 uniform vec2 uTanHalfFov;  // the background's own, wider than the item's: a far scene, not magnified
 uniform vec3 uCrop;        // the camera's zoom, as for the item
+uniform bool uPhoto;       // a flat picture of the scene (the game's inspect view), covering the canvas
+uniform float uAspect;     // canvas width / height, over the picture's
 out vec4 outColor;
 const float PI = 3.14159265;
 void main() {
+  if (uPhoto) {  // centred, covering the canvas (CSS object-fit: cover)
+    vec2 s = uAspect > 1.0 ? vec2(1.0, 1.0 / uAspect) : vec2(uAspect, 1.0);
+    outColor = vec4(texture(tSky, vec2(0.5 + vNdc.x * 0.5 * s.x, 0.5 - vNdc.y * 0.5 * s.y)).rgb, 1.0);
+    return;
+  }
   vec3 d = normalize(vec3((uCrop.xy + vNdc / uCrop.z) * uTanHalfFov, -1.0));
   vec2 uv = vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
   // a little blur, as the game's depth of field: the scene is a 1024-pixel panorama
@@ -656,6 +663,8 @@ export class WeaponRenderer {
       const skyTan = Math.tan((75 * Math.PI) / 360);
       setUniform(gl, this.sky.uniforms.uTanHalfFov, [skyTan * (tx / ty), skyTan]);
       setUniform(gl, this.sky.uniforms.uCrop, crop);
+      setUniform(gl, this.sky.uniforms.uPhoto, map.photo);
+      setUniform(gl, this.sky.uniforms.uAspect, (viewport[0] / Math.max(1, viewport[1])) / (map.imageAspect || 1));
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);

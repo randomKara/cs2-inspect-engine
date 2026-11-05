@@ -206,7 +206,7 @@ class SkinViewer extends HTMLElement {
       if (pointers.size === 1) {
         if (moving) pan(e.clientX - last[0], e.clientY - last[1]);
         else {
-          this.engine.turn((e.clientX - last[0]) * 0.008, (e.clientY - last[1]) * 0.008);  // the item turns, freely
+          this.engine.turn((e.clientX - last[0]) * 0.006, (e.clientY - last[1]) * 0.006);  // the item turns, as in the game
         }
       }
       pointers.set(e.pointerId, [e.clientX, e.clientY]);

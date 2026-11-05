@@ -3,7 +3,9 @@ item being inspected), the "vanity" maps. Each one's reflection probe (env_cubem
 Source2Viewer decodes to an equirectangular HDR image) becomes:
 
     environments/index.json          {name: {displayName, image, env, levels}}
-    environments/<name>.jpg          the background, as the engine shows it (tone mapped, sRGB)
+    environments/<name>.jpg          the background: the game's view from the scene's inspect camera
+                                     (imageKind "photo", captured in CS2), else the probe tone mapped
+                                     (imageKind "panorama", equirectangular)
     environments/<name>-thumb.jpg    a small one, for pickers
     environments/<name>.bin          the lighting: linear RGB half floats, a mip chain from 256x128
                                      down, each level blurred for a rougher reflection
@@ -113,14 +115,25 @@ def build(vpk_dir, work_dir, out_dir, log=print):
             log(f"environment {name}: no cube map, skipped")
             continue
         hdr = read_exr(files[min(probe, len(files) - 1)])
-        image = to_srgb8(neutral_tone_map(hdr))
-        Image.fromarray(image).save(os.path.join(target, f"{name}.jpg"), quality=88)
-        Image.fromarray(image).resize((128, 64), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+        # The background: the game's own view of the scene from its inspect camera when it was
+        # captured (golden/capture_bg.py: <work>/scene_captures/<package>.png), else the probe.
+        capture = os.path.join(work_dir, "scene_captures", package + ".png")
+        if os.path.exists(capture):
+            photo = Image.open(capture).convert("RGB")
+            photo.save(os.path.join(target, f"{name}.jpg"), quality=86)
+            w, h = photo.size
+            photo.crop(((w - h) // 2, 0, (w + h) // 2, h)).resize((96, 96), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+            kind = "photo"
+        else:
+            image = to_srgb8(neutral_tone_map(hdr))
+            Image.fromarray(image).save(os.path.join(target, f"{name}.jpg"), quality=88)
+            Image.fromarray(image).resize((128, 64), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+            kind = "panorama"
         levels = lighting_levels(hdr)
         with open(os.path.join(target, f"{name}.bin"), "wb") as f:
             for level in levels:
                 f.write(level.astype(np.float16).tobytes())
-        index[name] = {"displayName": display, "image": f"environments/{name}.jpg", "thumb": f"environments/{name}-thumb.jpg",
+        index[name] = {"displayName": display, "image": f"environments/{name}.jpg", "imageKind": kind, "thumb": f"environments/{name}-thumb.jpg",
                        "env": f"environments/{name}.bin", "levels": [list(level.shape[1::-1]) for level in levels]}
         log(f"environment {name}: {display}")
     with open(os.path.join(target, "index.json"), "w") as f:
