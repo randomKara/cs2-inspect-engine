@@ -1,7 +1,8 @@
 {
-  "name": "skin-engine",
+  "name": "cs2-inspect-engine",
   "version": "0.1.0",
-  "description": "Fast CS2 weapon skin previews for every browser",
+  "description": "Fast CS2 weapon skin and glove previews for every browser",
+  "homepage": "https://cs2-inspect-engine.sextus-septimus.com",
   "type": "module",
   "license": "MIT",
   "scripts": {

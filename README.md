@@ -1,4 +1,6 @@
-# skin-engine
+# cs2-inspect-engine
+
+> **Live 3D Demo**: [https://cs2-inspect-engine.sextus-septimus.com](https://cs2-inspect-engine.sextus-septimus.com)
 
 Fast, faithful previews of CS2 weapon skins, in every browser.
 
