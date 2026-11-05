@@ -155,13 +155,24 @@ highlights with deep metallic colors, which the sharp rig keeps.
 
 ## Liquid (csgo_simple_liquid)
 
-One item uses it: the Butane Buddy charm. The game's shader (refraction through a cube map,
-bubbles, a wobbling surface) is approximated in `render/weapon.js` (layout 3). `g_tLiquidMask`
-tells the glass (white; its greys are wear on the glass) from the solid parts (black: lit as
-usual from the color texture, metal where its alpha is set). The solid parts are drawn with the
-opaque surfaces; the glass afterwards, blended (premultiplied alpha, no depth writes), its far
-side then its near side, so the background and the parts inside show through it. It is tinted
-by the color texture, with reflections stronger at grazing angles; below `g_flLiquidLevelHeight`
-of the part's height it holds the liquid, nearly opaque, `g_vLiquidColor` turned by
-`g_flLiquidColorHueShift`, darker at the bottom, with a bright water line. Both values are
-dynamic: the seed sets the level (45-80 %) and the hue (0-320°), as in the game.
+One item uses it: the Butane Buddy charm. `render/weapon.js` (layout 3) is a port of the game's
+pixel shader, decompiled from `shaders_vulkan_dir.vpk` (`csgo_simple_liquid_vulkan_50_ps.vcs`,
+static combo S_OPAQUE_REFRACT + S_USE_TEST_VALUES; the combo without S_OPAQUE_REFRACT compiles to
+the same code): the liquid's level along gravity (`g_vLiquidLevel*MinMidMax`, picked by how the
+model is turned), its wobbling surface, the bubbles, the water line, the liquid seen at the back,
+the hue turn round the grey axis, the refraction through glass and liquid, and how the lighting
+is composed. It runs in glTF axes with lengths in inches, as the game's. What differs:
+
+- the map's cube map, which the glass refracts (the game's glass is opaque: what looks like
+  transparency is the map seen through it), is the backdrop the canvas is drawn over
+  (`liquidBehind`: the backdrop's gradient where the refracted direction meets it, far behind;
+  the studio environment without a backdrop): set by `<skin-viewer background>` and the shot
+  service, `engine.setBackdrop()` otherwise;
+- the map's lights, light probes and ambient are the studio's, rain is left out;
+- the clock is 0: the surface and the bubbles do not move;
+- the charm hangs at rest: `$bone_upvector$liquid_surface` = (0, 0, 1), gravity straight down.
+
+The material's dynamic values are evaluated as in the game: the seed sets the level
+(`g_flLiquidLevelHeight`, 0.45-0.8) and the hue (`g_flLiquidColorHueShift`, 0-320°). Parameters
+the material leaves out take the shader's defaults (`LIQUID_DEFAULTS`, from its .vfx).
+`/v1/shot?debug=5` shows invalid colors (NaN red, negative green) when checking a port.

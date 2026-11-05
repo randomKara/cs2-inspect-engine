@@ -34,7 +34,7 @@ function map(f, args) {
   return Array.from({ length: n }, (_, i) => f(...args.map(a => (Array.isArray(a) ? a[i] ?? 0 : a))));
 }
 
-const TOKEN = /\s*(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+(?:e[-+]?\d+)?|\$?[A-Za-z_]\w*|==|!=|>=|<=|[-+*/%<>(),.])/gy;
+const TOKEN = /\s*(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+(?:e[-+]?\d+)?|\$[A-Za-z_]\w*(?:\$[A-Za-z_]\w*)*|[A-Za-z_]\w*|==|!=|>=|<=|[-+*/%<>(),.])/gy;
 
 function tokenize(text) {
   const tokens = [];
@@ -47,7 +47,7 @@ function tokenize(text) {
 
 /**
  * @param {string} text  expression
- * @param {object} vars  variable name (with its $) -> number
+ * @param {object} vars  variable name (with its $; "$bone_upvector$liquid_surface" for a bone's) -> number or vector
  * @returns {number|number[]}
  */
 export function evaluate(text, vars = {}) {

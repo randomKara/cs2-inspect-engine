@@ -21,7 +21,7 @@
 
 import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
-import { backgroundCss } from "./backgrounds.js";
+import { backgroundColors, backgroundCss } from "./backgrounds.js";
 
 const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak"];
 
@@ -64,6 +64,7 @@ class SkinViewer extends HTMLElement {
   attributeChangedCallback(name) {
     if (name === "background") {
       this.backdrop.style.background = backgroundCss(this.getAttribute("background")) ?? "transparent";
+      this.engine?.setBackdrop(backgroundColors(this.getAttribute("background")));  // seen through glass
       return;
     }
     if (this.isConnected) this.update();
@@ -121,6 +122,7 @@ class SkinViewer extends HTMLElement {
         onUpgrade: item => this.dispatchEvent(new CustomEvent("skin-upgrade", { detail: { weapon: item.weapon, paint: item.paint } })),
       });
       this.resize();
+      this.engine.setBackdrop(backgroundColors(this.getAttribute("background")));
     }
     const item = inspect ? itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")) : this.item;
     const start = performance.now();

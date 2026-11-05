@@ -41,3 +41,16 @@ export function paintBackground(ctx, value, width, height) {
   ctx.fillRect(-width, -height * 4, width * 2, height * 8);
   ctx.restore();
 }
+
+/**
+ * The three sRGB colors (0-1) of a preset (or a color, three times), for the engine's
+ * setBackdrop(); null for "transparent" or an unknown value.
+ */
+export function backgroundColors(value) {
+  const hex = h => {
+    const x = h.length <= 5 ? h.slice(1, 4).split("").map(c => c + c).join("") : h.slice(1, 7);
+    return [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16) / 255);
+  };
+  if (BACKGROUNDS[value]) return BACKGROUNDS[value].map(hex);
+  return /^#[0-9a-f]{3,8}$/i.test(value ?? "") ? [hex(value), hex(value), hex(value)] : null;
+}

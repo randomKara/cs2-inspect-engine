@@ -46,6 +46,34 @@ void main() {
 }
 `;
 
+/**
+ * csgo_simple_liquid's scalar parameters, in the order they are packed into uLq[] (vec4s); the
+ * fragment shader reads each by its game name. Defaults: the shader's own (its .vfx).
+ */
+export const LIQUID_SCALARS = [
+  "g_flMaskMinimum", "g_flMaskMaximum", "g_flLiquidWobbleSpeed", "g_flLiquidWobbleScale", "g_flLiquidWobbleWavelength",
+  "g_flLiquidLevelHeight", "g_flLiquidLevelHeightDelta", "g_flLiquidColorHueShift", "g_flLiquidBrightness",
+  "g_flLiquidInnerGlow", "g_flLiquidEmissiveStrength", "g_flSurfaceTension", "g_flLiquidSharpness",
+  "g_flBrightenEmptyArea", "g_flLiquidBackOffset", "g_flLiquidBackCylinderOrSphere", "g_flLiquidBackFade",
+  "g_flWaterLineStrength", "g_flFresnelGlassThickness", "g_flLiquidSpecularStrength", "g_flLiquidSurfaceSpecularStrength",
+  "g_flLiquidRoughness", "g_flCubeRefractTransparency", "g_flCubeRefractLiquidTransparency", "g_flCubeRefractBrightness",
+  "g_flRefractRoughnessMultiplier", "g_flGlassRefraction", "g_flLiquidRefraction", "g_flLiquidSurfaceRefraction",
+  "g_flBubbleScale", "g_flBubbleSpaceScale", "g_flBubblesMinimum", "g_flBubblesMaximum", "g_flBubbleDepthFalloff",
+  "g_flBubbleStrength", "g_flBubbleSpeed", "g_flBubbleOpacity", "g_flTestAgitation", "g_flReflectance",
+];
+export const LIQUID_DEFAULTS = {
+  g_flMaskMaximum: 1, g_flLiquidWobbleSpeed: 1, g_flLiquidWobbleScale: 0.01, g_flLiquidWobbleWavelength: 1,
+  g_flLiquidLevelHeightDelta: 0.3, g_flLiquidBrightness: 1, g_flLiquidInnerGlow: 0.1, g_flSurfaceTension: 0.5,
+  g_flLiquidSharpness: 30, g_flBrightenEmptyArea: 3, g_flLiquidBackOffset: 6, g_flWaterLineStrength: 0.5,
+  g_flFresnelGlassThickness: 0.4, g_flLiquidRoughness: 0.3, g_flLiquidSpecularStrength: 1,
+  g_flLiquidSurfaceSpecularStrength: 1, g_flCubeRefractBrightness: 1, g_flCubeRefractLiquidTransparency: 0.5,
+  g_flCubeRefractTransparency: 0.5, g_flRefractRoughnessMultiplier: 1, g_flGlassRefraction: 1.03,
+  g_flLiquidRefraction: 0.75, g_flLiquidSurfaceRefraction: 0.8, g_flBubbleScale: 0.6, g_flBubbleSpaceScale: 0.75,
+  g_flBubblesMinimum: 0.15, g_flBubblesMaximum: 0.65, g_flBubbleDepthFalloff: 1.5, g_flBubbleStrength: 5,
+  g_flBubbleSpeed: 1, g_flBubbleOpacity: 1, g_flTestAgitation: 0.3, g_flReflectance: 0.04,
+};
+const LIQUID_DEFINES = LIQUID_SCALARS.map((name, i) => `#define ${name} uLq[${i >> 2}].${"xyzw"[i & 3]}`).join("\n");
+
 const FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 in vec3 vPosition;
@@ -71,11 +99,23 @@ uniform vec4 uRoughMetal;      // layout 2: roughness contrast and brightness, m
 uniform sampler2D tSelfIllum;  // csgo_weapon self-illumination mask (r)
 uniform float uSelfIllum;      // its brightness (0 = off)
 uniform float uAlphaTest;      // alpha-test reference (0 = off)
-uniform vec4 uLiquid;          // layout 3 (csgo_simple_liquid): level (0-1), part's bottom and top (y), brightness
-uniform vec3 uLiquidColor;     // its color, linear
-uniform float uLiquidHue;      // and its hue turn (radians)
-uniform vec4 uGlass;           // environment seen through the glass, its brightness, water line, liquid roughness
-uniform int uLiquidPass;       // layout 3: 1 draws its solid parts only (mask 0), 2 its glass only
+// layout 3, csgo_simple_liquid: its parameters (glTF axes; lengths in inches, as the game's)
+uniform vec4 uLq[${Math.ceil(LIQUID_SCALARS.length / 4)}];
+${LIQUID_DEFINES}
+uniform vec3 g_vLiquidLevelUpwardsMinMidMax;
+uniform vec3 g_vLiquidLevelDownwardsMinMidMax;
+uniform vec3 g_vLiquidLevelSidewardsMinMidMax;
+uniform vec3 g_vLiquidColor;
+uniform vec3 g_vBubbleColorInner;
+uniform vec3 g_vBubbleColorOuter;
+uniform vec3 uLqGravity;       // g_vTestGravityDir
+uniform vec3 uLqCenter;        // g_flLiquidCenterOffset
+uniform float uLqTime;         // the game's clock (seconds): moves the surface and the bubbles
+// what the game's cube map holds around the item: here the backdrop behind the canvas (sRGB stops
+// of its radial gradient), seen at infinity through the camera
+uniform bool uBackdropOn;
+uniform vec3 uBackdrop[3];
+uniform vec2 uTanHalfFov;      // tan(fov / 2) across and up
 uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
 uniform bool uNormalSrgb;
 uniform bool uOcclusionSrgb;
@@ -243,6 +283,23 @@ vec3 pearlescent(vec3 albedo, float amount, float nDotV) {
   return albedo * c + cross(k, albedo) * sin(angle) + k * dot(k, albedo) * (1.0 - c);
 }
 
+vec3 srgbToLinear(vec3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+// What the game's cube map shows in direction d (world): the backdrop's gradient where that
+// direction meets it, far behind the item (the canvas is drawn over it), in the radiance that the
+// tone mapping turns back into its color; without a backdrop, the studio's environment.
+vec3 liquidBehind(vec3 d, float roughness) {
+  vec3 c = transpose(uCameraBasis) * d;
+  if (!uBackdropOn) return environment(c, roughness);
+  vec2 ndc = c.z < -1e-4 ? (c.xy / -c.z) / uTanHalfFov : normalize(c.xy + 1e-6) * 4.0;
+  vec2 css = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);  // CSS: y down
+  float r = length((css - vec2(0.5, 0.4)) / vec2(0.75, 0.65));
+  vec3 g = r < 0.55 ? mix(uBackdrop[0], uBackdrop[1], r / 0.55) : mix(uBackdrop[1], uBackdrop[2], clamp((r - 0.55) / 0.45, 0.0, 1.0));
+  return srgbToLinear(g) / uExposure;
+}
+
 void main() {
   vec4 albedoTexel = texture(tAlbedo, vUv);
   if (uAlphaTest > 0.0 && albedoTexel.a < uAlphaTest) discard;
@@ -257,15 +314,6 @@ void main() {
   if (uLayout == 2) {  // csgo_weapon: g_fTextureRoughnessContrast / Brightness, g_vMetalnessRemapRange
     roughness = clamp(((roughness - 0.5) * uRoughMetal.x + 0.5) * uRoughMetal.y, 0.0, 1.0);
     metalness = mix(uRoughMetal.z, uRoughMetal.w, metalness);
-  }
-  // csgo_simple_liquid: g_tLiquidMask tells the glass (white, its greys: wear on the glass) from
-  // the solid parts (black: color texture, metal where its alpha is set)
-  float glassMask = uLayout == 3 ? texture(tTintMask, vUv).r : 0.0;
-  bool isGlass = glassMask > 0.03;
-  if (uLayout == 3) {
-    if ((uLiquidPass == 1 && isGlass) || (uLiquidPass == 2 && !isGlass)) discard;
-    roughness = 0.35;
-    metalness = albedoTexel.a;
   }
   roughness = clamp(roughness, 0.03, 1.0);
   metalness = clamp(metalness, 0.0, 1.0);
@@ -342,37 +390,166 @@ void main() {
   color *= mix(1.0, occlusion, 0.8);
   if (uSelfIllum > 0.0) color += albedo * texture(tSelfIllum, vUv).r * uSelfIllum;
 
-  // csgo_simple_liquid's glass, approximated: see-through, tinted by the color texture, with its
-  // wear (the mask's greys) and reflections; below the seed's level the liquid, nearly opaque,
-  // darker at the bottom, with a bright water line. Blended over what is behind it (premultiplied).
-  float alpha = 1.0;
-  if (uLayout == 3 && isGlass) {
-    float h = (vPosition.y - uLiquid.y) / max(1e-6, uLiquid.z - uLiquid.y);
-    float below = 1.0 - smoothstep(uLiquid.x - 0.003, uLiquid.x + 0.003, h);
-    float wear = clamp((1.0 - glassMask) * 3.0, 0.0, 1.0);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - nDotV, 5.0);
-    float facing = gl_FrontFacing ? 1.0 : 0.35;  // the far side, seen through the near one
-    vec3 reflection = environment(toCamera * reflect(-v, n), 0.08) * mix(0.04, 1.0, fresnel);
-    vec3 highlights = vec3(0.0);
-    for (int i = 0; i < 6; i++) highlights += uLight[i].rgb * sgSpecular(uLightAxis[i], uLight[i].a, n, v, 0.08, vec3(0.04));
-    vec3 ambient = environment(toCamera * n, 1.0) * uEnvDiffuse + diffuseLight * 0.3;
-    vec3 liquid = rotateHue(uLiquidColor, uLiquidHue);
-    // the liquid's own texture: the glass's wear and the normal map's relief show through it
-    float relief = clamp(0.5 + 2.5 * (nt.x + nt.y), 0.0, 1.0);
-    vec3 liquidLit = liquid * ambient * uLiquid.w * 0.3 * mix(0.4, 1.0, smoothstep(0.0, max(0.05, uLiquid.x), h))
-      * (1.0 - 0.45 * wear) * mix(0.8, 1.1, relief);
-    vec3 haze = albedo * ambient * 0.6 * (1.0 + wear);
-    float line = uGlass.z * exp(-pow((h - uLiquid.x) / 0.01, 2.0));
-    color = mix(haze, liquidLit, below) + liquid * ambient * line * 0.6 + (reflection + highlights) * facing;
-    alpha = clamp(mix(0.32 + 0.35 * wear, 0.78, below) + fresnel * 0.4 + line * 0.3, 0.0, 1.0);
+  // csgo_simple_liquid, ported from the game's pixel shader (decompiled; rain and the map's own
+  // lights left out). Same math, in glTF axes with lengths in inches; the map's cube map is the
+  // backdrop (liquidBehind), its lights and probes are the studio's (above).
+  if (uLayout == 3) {
+    const float INCH = 0.0254;
+    vec3 P = vPosition / INCH;                       // world position (_20308)
+    vec3 V = normalize(P - uCameraPosition / INCH);  // camera to point (_10145)
+    vec3 N = n;                                      // normal-mapped normal (_23415)
+    vec3 G = normalize(uLqGravity);                  // gravity (_24402)
+    vec3 up = -G;
+    vec3 rel = P - uLqCenter;                        // position from the liquid's centre (input_0)
+    vec4 normalTexel = texture(tNormal, vUv);        // rg normal, b roughness (_19718)
+    float rough = normalTexel.b;                     // _23988
+    float mask = clamp((texture(tTintMask, vUv).r - g_flMaskMinimum) * (1.0 / (g_flMaskMaximum + 0.001)), 0.0, 1.0);
+    float rim = clamp(1.0 - dot(-V, N), 0.0, 1.0);   // _13948
+    float glassEdge = clamp(2.0 * (rim - g_flFresnelGlassThickness), 0.0, 1.0);  // _20985
+    vec3 baseColor = albedoTexel.rgb * mix(vec3(1.0), vec3(0.2), vec3(glassEdge * mask));
+    float clock = fract((uLqTime + 1.0) * 0.005) * 200.0;           // input_2 (vertex tint x = 1)
+    float t = 3.0 * clock * floor(g_flLiquidWobbleSpeed * 200.0);   // _12833
+    float bubbleTime = t * 0.005;
+    float agitation = pow(g_flTestAgitation, 2.0) + 0.01;          // _5345
+    // the screen-plane coordinates of the point around the centre, turned with gravity (_7986)
+    vec3 relView = transpose(uCameraBasis) * rel;
+    vec3 gravityView = normalize(vec3((transpose(uCameraBasis) * G).xy, 0.0));
+    vec2 plane = vec2(dot(relView, cross(gravityView, vec3(0.0, 0.0, 1.0))), dot(relView, gravityView));
+    float facingUp = dot(vec3(0.0, 1.0, 0.0), up);                  // the model's up against gravity (_14629)
+    vec3 levels = mix(mix(g_vLiquidLevelDownwardsMinMidMax, g_vLiquidLevelSidewardsMinMidMax, vec3(clamp(facingUp + 1.0, 0.0, 1.0))),
+      g_vLiquidLevelUpwardsMinMidMax, vec3(clamp(facingUp, 0.0, 1.0)));
+    float fill = g_flLiquidLevelHeight;                              // the vertex tint is white: delta has no effect
+    float level = mix(mix(levels.x, levels.y, clamp(fill * 2.0, 0.0, 1.0)), levels.z, clamp((fill - 0.5) * 2.0, 0.0, 1.0))
+      + dot(uLqCenter, up);                                          // _17433
+    float alongGravity = length(N * up);                             // _22288
+    float tension = ((rim * mix(0.25, 1.0, alongGravity)) + (pow(rim, 5.0) * 0.8)) * g_flSurfaceTension;  // _4623
+    float tilt = mix(0.5, 1.0, abs(facingUp));                       // _14290
+    float wavelength = (g_flLiquidWobbleWavelength * tilt) * mix(0.2, 0.6, agitation);
+    float ta = t * 0.104, tb = t * -0.104, across = 1.0 - alongGravity;
+    float waves = ((((((((agitation * exp(sin(dot(vec2(-1.24211, 1.142074) * wavelength, plane) + (t * 0.034)) - 1.0)) * 0.125)
+      + (exp(sin(dot(vec2(2.8211, 2.920740) * wavelength, plane) + (t * 0.044)) - 1.0) * 0.333333))
+      + ((agitation * exp(sin(dot(vec2(-3.24211, -3.642074) * wavelength, plane) + (t * 0.024)) - 1.0)) * 0.111111))
+      + ((agitation * exp(sin(dot(vec2(3.74211, -3.642074) * wavelength, plane) + (t * 0.029)) - 1.0)) * 0.111111))
+      * exp((sin(dot(vec2(-8.74211, 13.642074) * wavelength, plane) + ta) * across) * 0.14))
+      * exp((sin(dot(vec2(13.74211, 14.642074) * wavelength, plane) + tb) * across) * 0.13))
+      * exp((sin(dot(vec2(-23.742109, -13.642074) * wavelength, plane) + ta) * across) * 0.1))
+      * exp((sin(dot(vec2(31.742109, -20.642075) * wavelength, plane) + tb) * across) * 0.08);  // _23968
+    float wobble = ((((waves * g_flLiquidWobbleScale) * pow(agitation, 2.0)) * tilt * 15.0) * (1.5 - rim)) - (agitation * 0.25);  // _3143
+    float height = dot(P, up);                                       // _11687
+    float viewGravity = dot(V, G);                                   // _8828
+
+    // bubbles: four layers of round cells drifting up (_8199 ... _23013)
+    vec2 cells = plane * g_flBubbleSpaceScale + (normalTexel.xy - vec2(0.5)) * 0.25;
+    float bubbleSize = (1.5 * (g_flBubbleScale * mix(g_flBubblesMinimum, g_flBubblesMaximum, pow(g_flTestAgitation, 9.0) + 0.25)))
+      / (1.0 + abs((((level + tension) + wobble) - height) * g_flBubbleDepthFalloff));  // _3053 (vertex tint y = 1)
+    cells.y += (0.4 * wobble) * bubbleSize;
+    float sy = (sin(cells.y) * 0.25) + (sin(cells.y * 23.1984) * 0.02);
+    float sx = (sin(cells.x * 1.294) * 0.25) + (sin(cells.x * 18.1984) * 0.04);
+    float bubbleEdge = 4.0 * (1.0 - rough);
+    float inv = 1.0 / max(bubbleSize, 0.001);
+    vec2 c1 = ((fract((((cells + vec2(0.2 - sy, 0.356 + sx)) * 0.6) + (((vec2(0.1, 1.0) * bubbleTime) * 0.25) * g_flBubbleSpeed)) * 1.74) * 2.0) - vec2(1.0)) * inv;
+    vec2 c2 = ((fract((((cells + vec2(-0.2 + sy, -0.56 - sx)) * 0.55) + (((vec2(-0.1, 1.0) * bubbleTime) * 0.3) * g_flBubbleSpeed)) * 2.74) * 2.0) - vec2(1.0)) * inv;
+    vec2 c3 = ((fract((((cells + vec2(0.35 - sy * 0.5, 0.6 - sx * 0.5)) * 0.5) + (((vec2(0.13, 1.0) * bubbleTime) * 0.35) * g_flBubbleSpeed)) * 4.74) * 2.0) - vec2(1.0)) * inv;
+    vec2 c4 = ((fract((((cells + vec2(-0.42 + sy * 0.5, -0.76 + sx * 0.5)) * 0.45) + (((vec2(-0.14, 1.0) * bubbleTime) * 0.4) * g_flBubbleSpeed)) * 5.34) * 2.0) - vec2(1.0)) * inv;
+    float l1 = length(c1), l2 = length(c2), l3 = length(c3), l4 = length(c4);
+    float b1 = clamp(bubbleEdge * (1.0 - l1), 0.0, 1.0), b2 = clamp(bubbleEdge * (1.0 - l2), 0.0, 1.0);
+    float b3 = clamp(bubbleEdge * (1.0 - l3), 0.0, 1.0), b4 = clamp(bubbleEdge * (1.0 - l4), 0.0, 1.0);
+    vec2 d1 = c1 * l1 * l1, d2 = c2 * l2 * l2, d3 = c3 * l3 * l3, d4 = c4 * l4 * l4;
+    vec3 bubbleColor = mix(g_vBubbleColorInner, g_vBubbleColorOuter, vec3(length(d1))) * b1
+      + mix(g_vBubbleColorInner, g_vBubbleColorOuter, vec3(length(d2))) * b2
+      + mix(g_vBubbleColorInner, g_vBubbleColorOuter, vec3(length(d3))) * b3
+      + mix(g_vBubbleColorInner, g_vBubbleColorOuter, vec3(length(d4))) * b4;
+    float bubbles = (b1 + b2 + b3 + b4) * bubbleSize;               // _19498
+
+    // the surface, the water line and the liquid behind (_3921 ... _21761)
+    float surface = ((level + wobble) + (bubbles * 0.025)) + (abs(viewGravity) * -0.05);  // _3921
+    float sharp = (g_flLiquidSharpness * mask) * mix(1.0, 0.2, pow(rough, 1.5));        // _4095
+    float above = height - ((surface + tension) + 1.5 * (min(0.3, clamp(1.0 - abs(G.y), 0.0, 1.0)) * (rim - 0.2)));  // _5526
+    float facing = 1.0 - rim;                                        // _16978
+    float facing2 = facing * facing;                                 // _19871
+    float waterLine = ((1.0 - clamp((abs(above - 0.05) * facing2) * sharp, 0.0, 1.0)) * facing2) * g_flWaterLineStrength;  // _4472
+    float overSurface = clamp((above * sharp) * 0.25, 0.0, 1.0);     // _12614
+    float underSurface = 1.0 - overSurface;                          // _3697
+    vec3 relBack = rel;
+    relBack.y *= g_flLiquidBackCylinderOrSphere;                     // the game's z (up)
+    float backOffset = (((1.5 * g_flLiquidBackOffset) * pow(clamp(viewGravity, 0.0, 1.0), 2.0)) * facing) * length(relBack);  // _5854
+    float aboveBack = above - backOffset;                            // _14945
+    float overBack = clamp((aboveBack * sharp) * 0.125, 0.0, 1.0);   // _13659
+    float backFade = 1.0 - clamp((clamp(above / max(backOffset, 1e-5), 0.0, 1.0) * g_flLiquidBackFade) * 0.5, 0.0, 1.0);  // _5461
+    float back = (1.0 - overBack) * backFade;                        // _7534
+    float liquidAmount = clamp((waterLine + underSurface) + back, 0.0, 1.0);  // _21055
+    float surfaceSeen = clamp((back - underSurface) * mask, 0.0, 1.0);        // _9387
+    float liquidMask = clamp(liquidAmount * mask, 0.0, 1.0);                  // _21761
+    float under = clamp(underSurface, 0.0, 1.0);                              // _9466
+    vec2 bubbleNormal = ((((d1 * b1) + (d2 * b2)) + (d3 * b3) + (d4 * b4)) * bubbleSize) * under;  // _4221
+    float noLine = 1.0 - waterLine;                                  // _16782
+
+    // the liquid's color: hue turned round the grey axis, saturation kept (_12355 ... _4789)
+    vec3 liquidRaw = (g_vLiquidColor * g_flLiquidBrightness) * clamp(noLine, 0.0, 1.0);
+    float hc = cos(g_flLiquidColorHueShift), hs = sin(g_flLiquidColorHueShift);
+    float mx = max(liquidRaw.r, max(liquidRaw.g, liquidRaw.b));
+    float saturation = mx == 0.0 ? 0.0 : (mx - min(liquidRaw.r, min(liquidRaw.g, liquidRaw.b))) / mx;
+    const vec3 GREY = vec3(0.57735);
+    vec3 liquid = mix(vec3(dot(liquidRaw, vec3(0.2125, 0.7154, 0.0721))),
+      ((liquidRaw * hc) + (cross(GREY, liquidRaw) * hs)) + ((GREY * dot(GREY, liquidRaw)) * (1.0 - hc)), vec3(pow(saturation, 0.125)))
+      * mix(vec3(1.0), bubbleColor * 4.0, vec3(clamp(g_flBubbleOpacity * (bubbles * under), 0.0, 1.0)));
+    vec3 surfaceColor = baseColor * mix(vec3(1.0), liquid, vec3(liquidMask));
+    surfaceColor += ((((liquid * g_flLiquidBrightness) * pow(facing, 3.0)) * liquidMask) / vec3(1.0 + max(surface - height, 0.0))) * g_flLiquidInnerGlow;
+    surfaceColor *= 1.0 + ((g_flBrightenEmptyArea * mask) * clamp(1.0 - liquidAmount, 0.0, 1.0));  // _8673
+
+    // the surface's normal, bent by bubbles and the waves (_15116), and the refraction (_7431)
+    vec3 camUp = uCameraBasis[1];
+    float toSurface = ((clamp(1.0 - ((clamp(above, 0.0, 1.0) - clamp(aboveBack, 0.0, 1.0)) * 0.5), 0.0, 1.0) * clamp(liquidAmount, 0.0, 1.0)) * surfaceSeen)
+      * (0.25 + (backFade * 0.666667));
+    vec3 bubbled = normalize(mix(N, -V, vec3(-0.3)) + (((camUp * bubbleNormal.y) + (cross(camUp, V) * bubbleNormal.x)) * g_flBubbleStrength));
+    vec3 liquidNormal = normalize(mix(bubbled, normalize(vec3(0.0, 0.0, wobble * 0.5) - G), vec3(toSurface)));  // the game's x axis is glTF's z
+    float ior = mix(mix(g_flGlassRefraction, g_flLiquidRefraction, liquidAmount), g_flLiquidSurfaceRefraction, surfaceSeen);  // _11859
+    float notEdge = 1.0 - glassEdge;                                 // _7133
+    vec3 f0l = mix(vec3(g_flReflectance), surfaceColor, vec3(albedoTexel.a));  // _24253
+    vec3 bent = mix(N, mix(N, liquidNormal, vec3(0.75)), vec3(liquidAmount));  // _14278
+    vec3 refracted = refract(V, bent, ior);
+    vec3 through = mix(reflect(V, bent), refracted, vec3(length(refracted)));  // _7431
+    float refractRough = mix(0.1, 1.0, clamp(rough * g_flRefractRoughnessMultiplier, 0.0, 1.0));  // _23698
+    float transparency = mix(g_flCubeRefractTransparency, g_flCubeRefractLiquidTransparency, liquidAmount);  // _18406
+    vec3 seen = mix(surfaceColor * mix(1.25, 0.75, rim), vec3(1.0), vec3(clamp(transparency - 1.0, 0.0, 1.0)))
+      * liquidBehind(through, refractRough) * g_flCubeRefractBrightness;  // _19791
+    float seenAmount = clamp(transparency * mask, 0.0, 1.0);         // _10033
+    vec3 emitted = ((liquid * liquidMask) * g_flLiquidEmissiveStrength) + seen * seenAmount;  // _7811
+
+    // lighting, as the game composes it: diffuse (the liquid shows what is behind it), specular
+    // of the glass, a light seen through it, then the liquid surface's own specular
+    float lr = max(rough, 0.03);
+    vec3 envDiffuseL = environment(toCamera * N, 1.0) * uEnvDiffuse;
+    vec3 directDiffuse = vec3(0.0), directSpecular = vec3(0.0), surfaceSpecular = vec3(0.0);
+    float lr2 = max(max(mix(mix(rough, clamp(g_flLiquidRoughness, 0.0, 1.0), clamp((overSurface - overBack) * 2.0, 0.0, 1.0)), 0.75,
+      (((1.0 - clamp((abs(above - 0.09) * facing2) * sharp, 0.0, 1.0)) * facing2) * g_flWaterLineStrength) * 2.0), 0.0), 0.03);  // _11005
+    lr2 = min(lr2, 1.0);  // the water line's mix can overshoot; the game's cube mips clamp it, our lobes need it
+    for (int i = 0; i < 6; i++) {
+      directDiffuse += uLight[i].rgb * sgIrradiance(uLightAxis[i], uLight[i].a, N) / PI;
+      directSpecular += uLight[i].rgb * sgSpecular(uLightAxis[i], uLight[i].a, N, -V, lr, f0l);
+      surfaceSpecular += uLight[i].rgb * sgSpecular(uLightAxis[i], uLight[i].a, liquidNormal, -V, lr2, f0l);
+    }
+    float nv = clamp(dot(N, -V), 0.001, 1.0);
+    vec3 brdf = envBrdf(f0l, lr, nv);
+    color = (directDiffuse + envDiffuseL * (vec3(1.0) - brdf)) * mix(surfaceColor * (1.0 - albedoTexel.a), seen, vec3(seenAmount)) + emitted;
+    color += directSpecular + environment(toCamera * reflect(V, N), lr) * brdf;
+    // the key light seen through the glass (the game's sun)
+    vec3 glintDir = refract(V, bent, mix(ior, 1.0, 0.5));  // zero past the critical angle
+    float glint = pow(clamp(dot(glintDir / max(length(glintDir), 1e-6), uLightAxis[0]), 0.0, 1.0), 40.0 / (rough + 0.2));
+    color += surfaceColor * uLight[0].rgb * (((glint + (pow(glint, 400.0 / (rough + 0.2)) * 4.0)) * mask) * 4.0) * transparency * 2.0 * g_flCubeRefractBrightness * mask;
+    vec3 surfaceLight = emitted + surfaceSpecular
+      + environment(toCamera * reflect(V, liquidNormal), lr2) * envBrdf(f0l, lr2, clamp(dot(liquidNormal, -V), 0.001, 1.0));
+    color += (surfaceLight * mix(albedoTexel.rgb, color, vec3(0.5))) * mix(g_flLiquidSpecularStrength, g_flLiquidSurfaceSpecularStrength * clamp(viewGravity * 4.0, 0.0, 1.0), overSurface)
+      * liquidMask * noLine * notEdge;
   }
 
-  if (uDebug == 1) color = albedo;
+  if (uDebug == 5) color = vec3(any(isnan(color)) || any(isinf(color)) ? 1.0 : 0.0, any(lessThan(color, vec3(0.0))) ? 1.0 : 0.0, 0.0);
+  else if (uDebug == 1) color = albedo;
   else if (uDebug == 2) color = vec3(roughness);
   else if (uDebug == 3) color = vec3(metalness);
   else if (uDebug == 4) color = n * 0.5 + 0.5;
   else color = neutralToneMap(color * uExposure);
-  outColor = vec4(linearToSrgb(clamp(color, 0.0, 1.0)) * alpha, alpha);
+  outColor = vec4(linearToSrgb(clamp(color, 0.0, 1.0)), 1.0);
 }
 `;
 
@@ -425,6 +602,10 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uViewProjection, camera.viewProjection);
     setUniform(gl, uniforms.uCameraPosition, camera.position);
     setUniform(gl, uniforms.uExposure, this.exposure);
+    setUniform(gl, uniforms.uTanHalfFov, camera.tanHalfFov ?? [1, 1]);
+    setUniform(gl, uniforms.uBackdropOn, Boolean(this.backdrop));
+    if (this.backdrop) gl.uniform3fv(uniforms.uBackdrop.location, this.backdrop.flat());
+    setUniform(gl, uniforms.uLqTime, 0);
     setUniform(gl, uniforms.uDebug, this.debug);
     const [right, up, forward] = camera.basis;
     gl.uniformMatrix3fv(uniforms.uCameraBasis.location, false, [...right, ...up, ...forward]);
@@ -448,7 +629,7 @@ export class WeaponRenderer {
     const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5, tSelfIllum: 6 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
 
-    const drawPart = (part, liquidPass) => {
+    const drawPart = part => {
       const t = part.textures;
       [t.albedo, t.roughMetal, t.normal, t.occlusion, t.tintMask ?? t.albedo, t.glitter ?? t.normal, t.selfIllum ?? t.albedo].forEach((tex, unit) => {
         gl.activeTexture(gl.TEXTURE0 + unit);
@@ -468,36 +649,19 @@ export class WeaponRenderer {
       setUniform(gl, uniforms.uRoughMetal, adjust?.roughMetal ?? [1, 1, 0, 1]);
       setUniform(gl, uniforms.uStatTrak, part.statTrak ?? -1);
       const liquid = part.liquid;
-      setUniform(gl, uniforms.uLiquid, liquid?.level ?? [0, 0, 1, 1]);
-      setUniform(gl, uniforms.uLiquidColor, liquid?.color ?? [0, 0, 0]);
-      setUniform(gl, uniforms.uLiquidHue, liquid?.hue ?? 0);
-      setUniform(gl, uniforms.uGlass, liquid?.glass ?? [0, 0, 0, 0]);
+      if (liquid) {
+        gl.uniform4fv(uniforms.uLq.location, liquid.scalars);
+        for (const [name, value] of Object.entries(liquid.vectors)) setUniform(gl, uniforms[name], value);
+      }
       setUniform(gl, uniforms.uZBias, part.zBias ?? 0);
       setUniform(gl, uniforms.uSelfIllum, part.selfIllum ?? 0);
       setUniform(gl, uniforms.uAlphaTest, part.alphaTest ?? 0);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);
-      setUniform(gl, uniforms.uLiquidPass, liquidPass);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     };
-    // Opaque surfaces first (with the solid parts of liquid models); then the glass of liquid
-    // models, blended over them without writing depth: its far side (inside) then its near side.
-    const liquids = parts.filter(p => p.layout === 3);
-    for (const part of parts) drawPart(part, part.layout === 3 ? 1 : 0);
-    if (liquids.length) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-      gl.enable(gl.CULL_FACE);
-      for (const culled of [gl.FRONT, gl.BACK]) {  // the faces turned away first
-        gl.cullFace(culled);
-        for (const part of liquids) drawPart(part, 2);
-      }
-      gl.disable(gl.CULL_FACE);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
-    }
+    for (const part of parts) drawPart(part);
     gl.bindVertexArray(null);
     for (let unit = 0; unit < 7; unit++) gl.bindSampler(unit, null);
   }

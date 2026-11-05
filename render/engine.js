@@ -16,7 +16,7 @@ import { Compositor } from "./composite.js";
 import { createContext, createHalfFloatTexture, createSampler, createTexture, solidTexture } from "./gl.js";
 import { uploadGlb } from "./glb.js";
 import { lookAt, multiply, perspective, vec3 } from "./math.js";
-import { WeaponRenderer } from "./weapon.js";
+import { LIQUID_DEFAULTS, LIQUID_SCALARS, WeaponRenderer } from "./weapon.js";
 
 /** Picks texture and composite sizes for the device. */
 function defaultQuality() {
@@ -26,23 +26,37 @@ function defaultQuality() {
 }
 
 /**
- * csgo_simple_liquid (the Butane Buddy charm), approximated: the liquid's level (a fraction of the
- * part's height; the seed sets it) and color (g_vLiquidColor, hue turned by the seed), how bright
- * it is and how much of the environment the glass lets through.
+ * csgo_simple_liquid's values for render/weapon.js: the material's parameters (its dynamic ones
+ * evaluated for the seed, the charm hanging at rest), packed in LIQUID_SCALARS order, and its
+ * vectors in glTF axes (Source x, y, z = glTF z, x, y), lengths in inches as in the game.
  */
-function liquidValues(target, dynamic = {}, seed, bounds) {
-  const value = name => {
-    if (dynamic[name]) try { return evaluate(dynamic[name], { $KeychainSeed: seed / 100000 }); } catch { /* static value */ }
-    const v = target[name];
-    return Array.isArray(v) ? v[0] : v ?? 0;
-  };
-  const color = target.g_vLiquidColor ?? [0.5, 0.5, 0.5];
-  return {
-    level: [value("g_flLiquidLevelHeight"), bounds.min[1], bounds.max[1], value("g_flLiquidBrightness") || 1],
-    color: color.slice(0, 3).map(srgbToLinear),
-    hue: (value("g_flLiquidColorHueShift") * Math.PI) / 180,
-    glass: [value("g_flCubeRefractTransparency") || 0.8, value("g_flCubeRefractBrightness") || 1,
-      value("g_flWaterLineStrength"), value("g_flLiquidRoughness") || 0.1],
+function liquidValues(target, dynamic = {}) {
+  return seed => {
+    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": [0, 0, 1] };
+    const value = name => {
+      if (dynamic[name]) try { return evaluate(dynamic[name], vars); } catch { /* the static value */ }
+      return target[name] ?? LIQUID_DEFAULTS[name] ?? 0;
+    };
+    const scalar = name => { const v = value(name); return Array.isArray(v) ? v[0] : v; };
+    const vector = name => { const v = value(name); return Array.isArray(v) ? v.slice(0, 3) : [v, v, v]; };
+    const toGltf = ([x, y, z]) => [y, z, x];
+    const scalars = new Float32Array(Math.ceil(LIQUID_SCALARS.length / 4) * 4);
+    LIQUID_SCALARS.forEach((name, i) => { scalars[i] = scalar(name); });
+    scalars[LIQUID_SCALARS.indexOf("g_flLiquidColorHueShift")] *= Math.PI / 180;  // Expression(radians(this))
+    const gravity = vector("g_vTestGravityDir");
+    return {
+      scalars,
+      vectors: {
+        g_vLiquidLevelUpwardsMinMidMax: vector("g_vLiquidLevelUpwardsMinMidMax"),
+        g_vLiquidLevelDownwardsMinMidMax: vector("g_vLiquidLevelDownwardsMinMidMax"),
+        g_vLiquidLevelSidewardsMinMidMax: vector("g_vLiquidLevelSidewardsMinMidMax"),
+        g_vLiquidColor: vector("g_vLiquidColor").map(srgbToLinear),
+        g_vBubbleColorInner: vector("g_vBubbleColorInner").map(srgbToLinear),
+        g_vBubbleColorOuter: vector("g_vBubbleColorOuter").map(srgbToLinear),
+        uLqGravity: toGltf(Math.hypot(...gravity) > 0 ? gravity : [0, 0, -1]),
+        uLqCenter: toGltf(vector("g_flLiquidCenterOffset")),
+      },
+    };
   };
 }
 
@@ -211,6 +225,16 @@ export class SkinEngine {
   }
 
   /**
+   * The backdrop the canvas is shown over: three sRGB colors (0-1) of its radial gradient (centre,
+   * middle, corners; viewer/backgrounds.js), or null. Materials that show what is behind them
+   * (csgo_simple_liquid's glass) show it.
+   */
+  setBackdrop(colors) {
+    this.renderer.backdrop = colors ?? null;
+    this.render();
+  }
+
+  /**
    * Resolves once the GPU has finished the work sent so far (checked once per frame, without
    * blocking). Waiting for it before sending the next repaint keeps the GPU's queue at one
    * repaint: on a slow GPU, repaints get fewer instead of piling up and delaying the page.
@@ -289,7 +313,7 @@ export class SkinEngine {
         const shader = part.info.shader ?? "";
         part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3 : 0;
         part.adjustments = colorAdjustments(target, part.info.dynamic, seed);
-        if (part.layout === 3) part.liquid = liquidValues(target, part.info.dynamic, seed, part.primitive.bounds);
+        if (part.layout === 3) part.liquid = liquidValues(target, part.info.dynamic)(seed);
         part.pearlescentScale = part.adjustments.pearlescentScale;
         part.iridescence = part.adjustments.iridescence;
         return;
@@ -473,7 +497,8 @@ export class SkinEngine {
     const radius = this.orbit.radius ?? 1;
     const near = Math.max(0.01, distance - radius * 2);
     const proj = perspective(this.verticalFov(), aspect, near, distance + radius * 2);
-    return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward] };
+    const tanUp = Math.tan(this.verticalFov() / 2);
+    return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp] };
   }
 
   render() {
