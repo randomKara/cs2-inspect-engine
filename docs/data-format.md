@@ -5,13 +5,13 @@ to that folder.
 
 ```
 assets/
-  index.json                every weapon and paint, small enough to load first
-  weapons/<weapon>.json     e.g. weapons/weapon_ak47.json
+  index.json                every item (weapons, knives, gloves, charms) and paint, small enough to load first
+  weapons/<item>.json       e.g. weapons/weapon_ak47.json, weapons/sporty_gloves.json, weapons/kc_db_8ball.json
   paints/<paint>.json       e.g. paints/aq_oiled.json
   meshes/<hash>.glb
   textures/<hash>-<size>.webp | textures/<hash>-<size>.f16
-  shaders/index.json
-  shaders/<static combo id>.frag
+  shaders/<shader>/index.json         one folder per composite shader: csgo_customweapon, csgo_customglove
+  shaders/<shader>/<static combo id>.frag
 ```
 
 Files under `meshes/` and `textures/` are named after their content and never change:
@@ -22,7 +22,11 @@ serve them with `Cache-Control: immutable`. The JSON files change with each buil
 ```json
 {
   "version": 1,
-  "weapons": { "weapon_ak47": { "defindex": 7, "displayName": "AK-47", "variants": ["hd", "legacy"] } },
+  "weapons": {
+    "weapon_ak47": { "defindex": 7, "displayName": "AK-47", "kind": "weapon", "variants": ["hd", "legacy"] },
+    "sporty_gloves": { "defindex": 5030, "displayName": "Sport Gloves", "kind": "gloves", "variants": ["hd"] },
+    "kc_db_8ball": { "defindex": 1355, "displayName": "8 Ball IGL", "kind": "charm", "charmId": 78, "variants": ["hd"] }
+  },
   "paints": {
     "aq_oiled": {
       "index": 44, "displayName": "Case Hardened", "style": 7, "legacyModel": true,
@@ -33,7 +37,10 @@ serve them with `Cache-Control: immutable`. The JSON files change with each buil
 ```
 
 - `defindex` / `index`: the game's item definition index and paint kit index, as found in
-  inspect links and market data.
+  inspect links and market data. Every charm is the item `keychain` (1355); `charmId` is the
+  charm's index in `keychain_definitions`, found in the keychain slot of inspect links.
+- `kind`: `weapon` (guns and knives), `gloves` or `charm`; the engine frames each kind as the
+  game shows it (weapons from the side, gloves from the front, charms hanging).
 - `style`: `F_PAINT_STYLE`: 0 solid, 1 hydrographic, 2 spray paint, 3 anodized,
   4 anodized multicolored, 5 anodized airbrushed, 6 custom paint, 7 patina, 8 gunsmith.
 - `legacyModel`: the paint is designed for the CS:GO-era UV layout; the engine then uses
@@ -41,6 +48,7 @@ serve them with `Cache-Control: immutable`. The JSON files change with each buil
 - `wear`: the wear range of the paint (`wear_remap_min`, `wear_remap_max`).
 - `weapons`: weapons the paint is sold on, from the game's item sets and loot lists. Knife
   finishes are not listed there, so this list can be empty; any paint renders on any weapon.
+  Glove paints are paired with their gloves by name prefix (`sporty_` → `sporty_gloves`...).
 
 ## Texture references
 
@@ -51,7 +59,8 @@ Anywhere in weapon and paint files, a texture is an object:
   "small": "textures/491d88552cd6c530-1024.webp", "width": 2048, "height": 2048 }
 ```
 
-`texture` is the game's resource name (for reference). `url` is the full-size file (at most
+`texture` is the game's resource name (for reference). `average` is the average color the game
+stores in the texture (read by shaders as `TextureAverageColor`). `url` is the full-size file (at most
 2048 pixels), `small` a copy at most 1024 pixels (absent when the texture is already that
 small). Channels are stored raw, exactly as the shaders read them: a normal map holds its
 hemi-octahedral `rg`, a packed texture its packed channels.
@@ -77,6 +86,11 @@ A value that is not a texture is a number, a boolean or an array of numbers.
 ```
 
 - `models.<variant>.parts` is in the order of the mesh's primitives.
+- `shader`: the part's render shader (`csgo_weapon`, `csgo_character`...); `attributes`: the
+  material's numeric attributes (gloves: `left`, `seed_offset`).
+- `dynamic`: parameters the material computes at draw time, as expressions evaluated by
+  `core/expression.js`; charms read `$KeychainSeed` = pattern / 100000, e.g.
+  `{"g_fHueShift": "lerp(0, 45, $KeychainSeed)"}`.
 - `role`: `paint` (receives the skin), `sticker_gaps`, or `plain` (drawn with its own material).
 - `target`: the part's render material values (`F_*`, `g_*` and the render textures
   `g_tColor`, `g_tNormal`, `g_tAmbientOcclusion`, `g_tMetalness`).
@@ -99,7 +113,7 @@ part role. Coordinates are glTF's (Y up), in game units (inches).
 {
   "name": "aq_oiled", "index": 44, "displayName": "Case Hardened", "legacyModel": true,
   "wear": [0, 1], "rarity": "mythical", "weapons": [...], "style": 7,
-  "composite": "weapons/paints/legacy/aq_oiled.vcompmat",
+  "composite": "weapons/paints/legacy/aq_oiled.vcompmat", "compositeShader": "csgo_customweapon",
   "recipe": { "containers": {...}, "mutators": [...] }
 }
 ```
@@ -113,6 +127,7 @@ part role. Coordinates are glTF's (Y up), in game units (inches).
 | `{"kind": "values", "values": {...}, "bounds": {...}, "material": "..."}` | fixed values: the paint's material (`material` names it) or loose variables. `bounds[name] = {"min": [...], "max": [...]}` for the variables the seed can roll |
 | `{"kind": "target"}` | the weapon part's `target` values |
 | `{"kind": "target_attribute", "attribute": "composite_inputs"}` | the part's `compositeInputs` |
+| `{"kind": "target_attribute_value", "attribute": "left"}` | one numeric attribute of the part (`{left: 1}`), gloves |
 
 `mutators`: run in order; each may carry `"if": [conditions]` (all must hold):
 
@@ -130,7 +145,7 @@ Condition: `{"container", "var", "equals"}` (text comparison, `true` ≡ `"1"`) 
 `{"container", "var"}` (the value exists); `"not": true` inverts it (the game's
 `m_bPassWhenTrue = false`).
 
-## shaders/index.json
+## shaders/&lt;shader&gt;/index.json
 
 ```json
 {
@@ -138,7 +153,7 @@ Condition: `{"container", "var", "equals"}` (text comparison, `true` ≡ `"1"`) 
   "combos": [ { "name": "S_PAINT_STYLE", "min": 0, "max": 8 }, … ],
   "defaults": { "g_flPaintRoughness": 0.6, "g_vColor0": [0.5, 0.5, 0.5], … },
   "srgbTextures": ["g_tAmbientOcclusion", "g_tColor", …],
-  "programs": { "7": { "file": "shaders/7.frag", "textures": [ { "uniform": "g_tPattern", "texture": "g_tPattern", "sampler": "AddressU_dynamic_AddressV_dynamic" } ] } }
+  "programs": { "7": { "file": "shaders/csgo_customweapon/7.frag", "textures": [ { "uniform": "g_tPattern", "texture": "g_tPattern", "sampler": "AddressU_dynamic_AddressV_dynamic" } ] } }
 }
 ```
 
@@ -146,6 +161,8 @@ Condition: `{"container", "var", "equals"}` (text comparison, `true` ≡ `"1"`) 
   the values, the first combo varying fastest.
 - `programs`: every compiled combo. `textures` lists the `sampler2D` uniforms of the
   fragment shader, the game texture slot each stands for, and the sampler state to use.
-- The `.frag` files are GLSL ES 3.00 fragment shaders; the vertex shader is in
-  `render/composite.js` (`input_1 = (uv, pattern uv)`, `input_2 = (wear uv, grunge uv)`,
-  `input_3 = overlay uv`).
+- The `.frag` files are GLSL ES 3.00 fragment shaders; the vertex shaders are in
+  `render/composite.js`: weapons `input_1 = (uv, pattern uv)`, `input_2 = (wear uv, grunge uv)`,
+  `input_3 = overlay uv`; gloves (combo `S_BACKWARDS_COMPATIBILITY = 0`, the one every glove
+  paint uses) `input_0 = (uv, uv)`, the pixel shader computing its own coordinates.
+- A texture read with two samplers gets one uniform per pair: `g_tLayerMask_with_g_sPoint`.

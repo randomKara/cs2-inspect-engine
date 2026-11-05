@@ -2,7 +2,7 @@
 
 > **Live 3D Demo**: [https://cs2-inspect-engine.sextus-septimus.com](https://cs2-inspect-engine.sextus-septimus.com)
 
-Fast, faithful previews of CS2 weapon skins, in every browser.
+Fast, faithful previews of CS2 weapon skins, gloves and charms, in every browser.
 
 - **Faithful.** The paint is computed by the game's own composite shaders (decompiled from
   the game files and converted to WebGL2), driven by a port of the game's composite
@@ -77,10 +77,14 @@ need screenshots. Asset files are named by content: serve `assets/textures` and
 
 Working: every weapon finish style (solid, hydrographic, spray paint, anodized,
 anodized multicolored, anodized airbrushed, custom paint, patina, gunsmith) through the
-game's shaders, legacy and current weapon models, wear, inspect links, screenshots on GPU.
+game's shaders, legacy and current weapon models, wear, inspect links, screenshots on GPU;
+the eight glove types and their 72 finishes (the game's glove composite shader, bare hands
+for fingerless gloves); 142 charms, with the colors their pattern sets, as the game computes
+them. Lighting is calibrated against captures of the game's inspect view.
 
-Not yet: stickers and keychains, gloves and agents, StatTrak and name-tag modules,
-and the exact in-game lighting (see [docs/rendering.md](docs/rendering.md#lighting)).
+Not yet: stickers, charms attached to a weapon, agents, StatTrak and name-tag modules,
+glitter, the inspect animations of gloves, and the exact in-game lighting (see
+[docs/rendering.md](docs/rendering.md#lighting)).
 
 ## Legal
 

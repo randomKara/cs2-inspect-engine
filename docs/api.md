@@ -89,7 +89,8 @@ accepts (`csgo_econ_action_preview`); `decodeInspectLink` reads one, offline.
 
 ```
 GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&seed=661&wear=0.15
-GET /v1/shot?inspect=<inspect link, URL-encoded>
+GET /v1/shot?inspect=<inspect link, URL-encoded>      weapons, gloves and charms
+GET /v1/shot?weapon=kc_db_8ball&seed=54321           a charm: its name, its pattern as seed
 GET /v1/health
 ```
 
@@ -104,6 +105,7 @@ GET /v1/health
 | `zoom` | 1 | > 1 is closer |
 | `span` | | view width in model units (meters): same framing for every weapon, as the game's inspect view |
 | `background` | transparent | 6-digit hex color |
+| `debug` | 0 | 1 albedo, 2 roughness, 3 metalness, 4 normals (for checking a port) |
 
 Responses carry `X-Cache: hit | miss` and, for renders, `X-Render-Ms`. Errors are JSON
 `{ "error": "..." }` with status 400 (bad parameter), 404 (unknown item), 429 (rate
