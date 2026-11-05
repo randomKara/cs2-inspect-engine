@@ -187,7 +187,8 @@ void main() {
  * Studio rig, in camera space (x right, y up, z towards the viewer): key, fill, rim,
  * top softbox, floor bounce and a dim all-around ambient. rgb = amplitude, a = sharpness.
  * Tuned against the game's inventory icons: a dark surrounding with sharp highlights, so
- * metallic finishes keep deep colors, plus a diffuse-only ambient for painted and polymer parts.
+ * metallic finishes keep deep colors, plus a diffuse-only ambient for painted and polymer parts
+ * (its level checked against captures of the game's inspect view, darker than the icons).
  */
 export const STUDIO_RIG = [
   { axis: [0.55, 0.65, 0.55], light: [4.0, 3.9, 3.7, 18.0] },
@@ -197,7 +198,7 @@ export const STUDIO_RIG = [
   { axis: [0.0, -1.0, 0.2], light: [0.05, 0.05, 0.05, 2.0] },
   { axis: [0.0, 0.0, 1.0], light: [0.08, 0.08, 0.09, 1.0] },
 ];
-export const AMBIENT_DIFFUSE = [1.2, 1.22, 1.32];
+export const AMBIENT_DIFFUSE = [0.5, 0.52, 0.58];
 
 export class WeaponRenderer {
   constructor(gl) {
