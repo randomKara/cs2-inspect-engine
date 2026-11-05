@@ -8,7 +8,8 @@
 # Optional: NAME (container name), NETWORK (a Docker network to join, e.g. the one of a reverse
 # proxy), CACHE_DIR (host folder for the screenshot cache), RESTART (e.g. unless-stopped),
 # RATE_PER_MINUTE (uncached renders per client IP, default 30), PORT="" to publish no host port,
-# DOCKER ("sudo docker").
+# BIND_ADDR (host address the port is published on, default 127.0.0.1; e.g. a reverse proxy's
+# bridge address), DOCKER ("sudo docker").
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 ASSETS_DIR="$(cd "${ASSETS_DIR:-./assets}" && pwd)"
@@ -17,7 +18,8 @@ BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 args=(-d --name "${NAME:-skin-engine-shot}" -v "$ASSETS_DIR:/assets:ro" -e PAGES="${PAGES:-2}" -e RATE_PER_MINUTE="${RATE_PER_MINUTE:-30}")
 [[ -n "$PORT" ]] && args+=(-p "$BIND_ADDR:$PORT:8080")
 [[ -n "${NETWORK:-}" ]] && args+=(--network "$NETWORK")
-[[ -n "${CACHE_DIR:-}" ]] && args+=(-v "$(mkdir -p "$CACHE_DIR" && cd "$CACHE_DIR" && pwd):/cache")
+# the service runs as an unprivileged user in the container: the cache folder must be writable by it
+[[ -n "${CACHE_DIR:-}" ]] && args+=(-v "$(mkdir -p "$CACHE_DIR" && chmod a+rwx "$CACHE_DIR" && cd "$CACHE_DIR" && pwd):/cache")
 if [[ -n "${RESTART:-}" ]]; then args+=(--restart "$RESTART"); else args+=(--rm); fi
 
 if [[ -e /dev/nvidia0 ]]; then

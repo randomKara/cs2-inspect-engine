@@ -50,9 +50,22 @@
     // A context lost during the render leaves a blank canvas: fail (the service retries on a new
     // page) rather than return, and cache, an empty image.
     if (engine.gl.isContextLost() || engine.gl.getError() === engine.gl.CONTEXT_LOST_WEBGL) throw new Error("WebGL context lost");
+    if (isBlank(engine.gl, params.background)) throw new Error("WebGL context lost (blank render)");
     const blob = await new Promise(resolve => canvas.toBlob(resolve, params.type, params.quality));
     return { image: await toBase64(blob), item: { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear } };
   };
+  // True when no pixel differs from the background: the GPU dropped the frame.
+  function isBlank(gl, background) {
+    const { drawingBufferWidth: w, drawingBufferHeight: h } = gl;
+    const pixels = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const bg = background.map(c => Math.round(c * 255));
+    for (let i = 0; i < pixels.length; i += 4 * 7) {
+      if (Math.abs(pixels[i] - bg[0]) > 2 || Math.abs(pixels[i + 1] - bg[1]) > 2 ||
+          Math.abs(pixels[i + 2] - bg[2]) > 2 || Math.abs(pixels[i + 3] - bg[3]) > 2) return false;
+    }
+    return true;
+  }
   window.shotReady = true;
 </script>
 </body>

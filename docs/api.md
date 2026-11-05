@@ -112,7 +112,15 @@ Responses carry `X-Cache: hit | miss` and, for renders, `X-Render-Ms`. Errors ar
 limited: uncached renders per client IP and minute) or 500.
 
 The same server hosts `/viewer/`, `/render/`, `/core/`, `/examples/` and `/assets/` with
-open CORS, so a page anywhere can embed the viewer from it.
+open CORS, so a page anywhere can embed the viewer from it, and `/preview/` (the root
+redirects there): a one-page demo with an item box (weapons, knives, gloves, charms), finish,
+pattern, float, an inspect-link field and a link to the same view rendered by `/v1/shot`. Its
+state is in the URL (`/preview/?weapon=…&paint=…&seed=…&wear=…`), so a view can be shared.
+
+The service is built for a shared GPU: each page is replaced after `RENDERS_PER_PAGE` (50)
+renders to free its GPU memory, a render made on a lost WebGL context (or blank) is retried
+once and never cached, and the process exits (for the container to restart it) when Chromium
+turns the GPU off.
 
 | Environment | Default | |
 |---|---|---|

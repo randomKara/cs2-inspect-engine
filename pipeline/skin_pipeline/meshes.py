@@ -141,7 +141,7 @@ def split_by_side(primitive, x=0.0):
     return pieces
 
 
-def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.25):
+def pack_hands(hands, gap=0.02, turn=90.0, wrist=0.04):
     """Shows the hands as the game's inspect view does: fingers up, the back of the left hand and
     the palm of the right one facing the camera (+z), side by side, `gap` apart.
 

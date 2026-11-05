@@ -184,8 +184,10 @@ export class SkinEngine {
 
   /** Switches to the target quality in the background once the first version is shown. */
   async upgrade() {
+    const item = this.item;
     this.quality = this.targetQuality;
     await this.prepare();
+    if (this.item !== item) return;  // another item was loaded meanwhile
     this.render();
     this.onUpgrade?.(this.item);
   }
@@ -375,7 +377,8 @@ export class SkinEngine {
 
   render() {
     if (!this.item) return;
-    const parts = this.item.parts.map(p => ({ ...p, sampler: this.meshSampler }));
+    // parts still being painted (a newer prepare() took over) are not drawn yet
+    const parts = this.item.parts.filter(p => p.textures).map(p => ({ ...p, sampler: this.meshSampler }));
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 
