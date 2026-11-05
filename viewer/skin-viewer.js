@@ -9,7 +9,8 @@
  * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, or
  * transparent (the default: the page shows through). It can change at any time.
- * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom.
+ * Changing seed or wear re-paints without loading anything. Drag to turn, wheel or pinch to zoom
+ * (towards the pointer or the fingers).
  *
  * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }) when an item is on screen,
  * "skin-upgrade" when its full-resolution version replaces the first, lighter one,
@@ -135,6 +136,14 @@ class SkinViewer extends HTMLElement {
     this.engine.resize(rect.width, rect.height, Math.min(globalThis.devicePixelRatio || 1, 2));
   }
 
+  /** Zooms by `factor` keeping the scene point under the page coordinates (clientX, clientY) in place. */
+  zoomAt(factor, clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const y = 1 - ((clientY - rect.top) / rect.height) * 2;
+    this.engine?.zoomAt(factor, x, y);
+  }
+
   attachControls() {
     if (this.controlsAttached) return;
     this.controlsAttached = true;
@@ -159,7 +168,7 @@ class SkinViewer extends HTMLElement {
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch) o.distance *= pinch / d;
+        if (pinch) this.zoomAt(pinch / d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);  // towards the fingers
         pinch = d;
       }
       redraw();
@@ -174,7 +183,7 @@ class SkinViewer extends HTMLElement {
       const o = orbit();
       if (!o) return;
       e.preventDefault();
-      o.distance *= Math.exp(e.deltaY * 0.001);
+      this.zoomAt(Math.exp(e.deltaY * 0.001), e.clientX, e.clientY);  // towards the pointer
       redraw();
     }, { passive: false });
   }

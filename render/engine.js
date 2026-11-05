@@ -357,6 +357,20 @@ export class SkinEngine {
     this.orbit.distance = distance * margin + extent(forward);
   }
 
+  /**
+   * Zooms by `factor` (< 1 closer) keeping the point under (x, y) in place: x and y in -1..1
+   * from the canvas centre (y up). The orbit's centre moves with it.
+   */
+  zoomAt(factor, x = 0, y = 0) {
+    const { right, up } = this.basis();
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const halfHeight = this.orbit.distance * Math.tan(this.verticalFov() / 2);
+    const move = 1 - factor;
+    this.orbit.target = vec3.add(this.orbit.target,
+      vec3.add(vec3.scale(right, x * halfHeight * aspect * move), vec3.scale(up, y * halfHeight * move)));
+    this.orbit.distance *= factor;
+  }
+
   verticalFov() {
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const fov = this.orbit.fov;
