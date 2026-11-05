@@ -1,7 +1,7 @@
 """Command line of the pipeline. Run through pipeline/build.sh, which sets up the containers.
 
     python -m skin_pipeline build   --game DIR --work DIR --out DIR [--weapons a,b] [--paints a,b] [--max-texture N]
-    python -m skin_pipeline shaders --dump DIR --combos FILE --vfx FILE --out DIR
+    python -m skin_pipeline shaders --name NAME --dump DIR --combos FILE --vfx FILE --out DIR
 """
 
 import argparse
@@ -23,6 +23,7 @@ def main():
     b.add_argument("--max-texture", type=int, default=2048)
 
     s = sub.add_parser("shaders", help="convert dumped composite shaders to WebGL2")
+    s.add_argument("--name", default="csgo_customweapon", help="shader name (assets/shaders/<name>/)")
     s.add_argument("--dump", required=True, help="folder of <combo id>.glsl written by shaderdump")
     s.add_argument("--combos", required=True, help="output of `shaderdump list`")
     s.add_argument("--vfx", required=True, help="VRF reconstruction of csgo_customweapon (.vfx)")
@@ -33,7 +34,7 @@ def main():
     if args.command == "build":
         Build(args.game, args.work, args.out, max_texture=args.max_texture).run(split(args.weapons), split(args.paints))
     else:
-        shaders.build(args.dump, args.combos, args.vfx, args.out)
+        shaders.build(args.dump, args.combos, args.vfx, args.out, name=args.name)
 
 
 if __name__ == "__main__":

@@ -52,6 +52,9 @@ export function setUniform(gl, u, value) {
     case gl.FLOAT_VEC3: gl.uniform3f(u.location, arr[0] ?? 0, arr[1] ?? 0, arr[2] ?? 0); break;
     case gl.FLOAT_VEC4: gl.uniform4f(u.location, arr[0] ?? 0, arr[1] ?? 0, arr[2] ?? 0, arr[3] ?? 0); break;
     case gl.INT: case gl.BOOL: case gl.SAMPLER_2D: gl.uniform1i(u.location, arr[0] | 0); break;
+    case gl.INT_VEC2: case gl.BOOL_VEC2: gl.uniform2i(u.location, arr[0] | 0, arr[1] | 0); break;
+    case gl.INT_VEC3: case gl.BOOL_VEC3: gl.uniform3i(u.location, arr[0] | 0, arr[1] | 0, arr[2] | 0); break;
+    case gl.INT_VEC4: case gl.BOOL_VEC4: gl.uniform4i(u.location, arr[0] | 0, arr[1] | 0, arr[2] | 0, arr[3] | 0); break;
     case gl.UNSIGNED_INT: gl.uniform1ui(u.location, arr[0] >>> 0); break;
     case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.location, false, arr); break;
     case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.location, false, arr); break;

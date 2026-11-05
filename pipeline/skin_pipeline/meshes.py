@@ -103,6 +103,39 @@ def drop_stray_ammo(primitives, margin=0.04):
     return primitives
 
 
+def _rotation(axis, degrees):
+    a = np.radians(degrees)
+    c, s = np.cos(a), np.sin(a)
+    i, j = [k for k in range(3) if k != axis]
+    m = np.eye(3, dtype=np.float32)
+    m[i, i], m[i, j], m[j, i], m[j, j] = c, -s, s, c
+    return m
+
+
+def pack_hands(primitives, gap=0.02, turn=90.0):
+    """Shows the hands as the game's inspect view does: fingers up, the back of the left hand and
+    the palm of the right one facing the camera (+z), side by side, `gap` apart.
+
+    The rest pose has the arms hanging down, palms facing each other: each hand (one primitive
+    per hand) is turned half a turn around z, then `turn` degrees around y, about its own
+    centre, and moved along x to the centre.
+    """
+    rotation = _rotation(1, turn) @ _rotation(2, 180.0)
+    for p in primitives:
+        used = p["positions"][np.unique(p["indices"])]
+        centre = (used.min(axis=0) + used.max(axis=0)) / 2
+        p["positions"] = (p["positions"] - centre) @ rotation.T + centre
+        p["normals"] = p["normals"] @ rotation.T
+        p["tangents"] = np.concatenate([p["tangents"][:, :3] @ rotation.T, p["tangents"][:, 3:]], axis=1)
+    for p in primitives:
+        used = p["positions"][np.unique(p["indices"])]
+        lo, hi = used[:, 0].min(), used[:, 0].max()
+        if hi <= 0:      # left of the centre: bring its inner (right) edge to -gap / 2
+            p["positions"][:, 0] -= hi + gap / 2
+        elif lo >= 0:    # right of the centre
+            p["positions"][:, 0] -= lo - gap / 2
+
+
 def _snorm8(v):
     return np.clip(np.round(v * 127), -127, 127).astype(np.int8)
 
@@ -132,6 +165,10 @@ def write_glb(path, primitives):
 
     materials = []
     for p in primitives:
+        # Keep only the vertices the primitive draws (exported meshes share one vertex buffer).
+        used, remapped = np.unique(p["indices"], return_inverse=True)
+        p = {**p, "indices": remapped.astype(np.uint32),
+             **{k: p[k][used] for k in ("positions", "normals", "tangents", "uvs")}}
         n = len(p["positions"])
         # Vertex attributes must be 4-byte aligned: each 3-byte normal is padded to 4 bytes.
         normals = np.zeros((n, 4), np.int8)

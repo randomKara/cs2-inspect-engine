@@ -37,10 +37,15 @@ in vec2 vUv;
 out vec4 outColor;
 
 uniform sampler2D tAlbedo;     // linear color (sRGB texture)
-uniform sampler2D tRoughMetal; // r: roughness, g: metalness, a: pearlescence
-uniform sampler2D tNormal;     // hemi-octahedral normal in rg
+uniform sampler2D tRoughMetal; // weapons: r roughness, g metalness, b iridescence mask, a pearlescence
+                               // characters (gloves): g metalness, b cloth
+uniform sampler2D tNormal;     // hemi-octahedral normal in rg (characters: roughness in b)
 uniform sampler2D tOcclusion;  // ambient occlusion in r
-uniform bool uRoughMetalSrgb;  // composite output: stored through an sRGB target
+uniform int uLayout;           // 0: csgo_weapon textures, 1: csgo_character textures
+uniform bool uRoughMetalSrgb;  // composite outputs stored through an sRGB target: re-encoded on read
+uniform bool uNormalSrgb;
+uniform bool uOcclusionSrgb;
+uniform float uSheenScale;     // cloth sheen (characters)
 uniform float uPearlescentScale;
 uniform vec3 uIridescence;     // strength (0 = off), scale, hue shift: the game's g_flIridescent*
 uniform vec3 uCameraPosition;
@@ -104,6 +109,20 @@ vec3 sgSpecular(vec3 axis, float sharpness, vec3 n, vec3 v, float roughness, vec
   return d * ggxV1(m2, nDotL) * ggxV1(m2, nDotV) * f * nDotL;
 }
 
+// Cloth sheen of an SG light, evaluated at its axis: Charlie distribution (Estevez & Kulla 2017)
+// with Neubelt's visibility term, times the light's integral.
+vec3 sheen(vec3 axis, float sharpness, vec3 n, vec3 v, float roughness, vec3 color) {
+  float nDotL = clamp(dot(n, axis), 0.0, 1.0);
+  float nDotV = max(dot(n, v), 0.001);
+  if (nDotL <= 0.0) return vec3(0.0);
+  vec3 h = normalize(axis + v);
+  float sin2 = max(1.0 - pow(dot(n, h), 2.0), 0.0078125);
+  float inv = 1.0 / max(roughness * roughness, 0.07);
+  float d = (2.0 + inv) * pow(sin2, inv * 0.5) / (2.0 * PI);
+  float vis = 1.0 / (4.0 * (nDotL + nDotV - nDotL * nDotV));
+  return color * d * vis * nDotL * sgIntegral(sharpness);
+}
+
 // Khronos PBR Neutral tone mapping: keeps hues and saturation of the base colors.
 vec3 neutralToneMap(vec3 color) {
   const float startCompression = 0.8 - 0.04;
@@ -147,21 +166,27 @@ void main() {
   vec3 albedo = texture(tAlbedo, vUv).rgb;
   vec4 rm = texture(tRoughMetal, vUv);
   if (uRoughMetalSrgb) rm.rgb = linearToSrgb(rm.rgb);
-  float roughness = clamp(rm.r, 0.03, 1.0);
+  vec3 encodedNormal = texture(tNormal, vUv).rgb;
+  if (uNormalSrgb) encodedNormal = linearToSrgb(encodedNormal);
+  float roughness = clamp(uLayout == 1 ? encodedNormal.b : rm.r, 0.03, 1.0);
   float metalness = clamp(rm.g, 0.0, 1.0);
+  float cloth = uLayout == 1 ? rm.b : 0.0;
   float occlusion = texture(tOcclusion, vUv).r;
+  if (uOcclusionSrgb) occlusion = linearToSrgb(vec3(occlusion)).r;
 
   vec3 ng = normalize(vNormal);
   vec3 t = normalize(vTangent.xyz - ng * dot(ng, vTangent.xyz));
   vec3 b = cross(ng, t) * vTangent.w;
-  vec3 nt = decodeNormal(texture(tNormal, vUv).rg);
+  vec3 nt = decodeNormal(encodedNormal.rg);
   vec3 n = normalize(t * nt.x + b * nt.y + ng * nt.z);
   vec3 v = normalize(uCameraPosition - vPosition);
   if (!gl_FrontFacing) { n = -n; ng = -ng; }
 
-  albedo = pearlescent(albedo, uPearlescentScale * rm.a, clamp(dot(n, v), 0.0, 1.0));
+  if (uLayout == 0) albedo = pearlescent(albedo, uPearlescentScale * rm.a, clamp(dot(n, v), 0.0, 1.0));
   vec3 f0 = mix(vec3(0.04), albedo, metalness);
   if (uIridescence.x > 0.0) f0 = iridescent(f0, ng, v, uLightAxis[0], rm.b);
+  // Cloth: the game blends the specular color towards sqrt(albedo) * sheen scale where cloth is set.
+  vec3 sheenColor = clamp(sqrt(albedo) * uSheenScale, 0.0, 1.0);
   vec3 diffuseColor = albedo * (1.0 - metalness);
 
   vec3 color = vec3(0.0);
@@ -169,7 +194,8 @@ void main() {
     vec3 amp = uLight[i].rgb;
     float sharp = uLight[i].a;
     color += diffuseColor / PI * amp * sgIrradiance(uLightAxis[i], sharp, n);
-    color += amp * sgSpecular(uLightAxis[i], sharp, n, v, roughness, f0);
+    color += amp * sgSpecular(uLightAxis[i], sharp, n, v, roughness, f0) * (1.0 - cloth);
+    if (cloth > 0.0) color += cloth * amp * sheen(uLightAxis[i], sharp, n, v, roughness, sheenColor);
   }
   color += diffuseColor * uAmbientDiffuse;
   color *= mix(1.0, occlusion, 0.8);
@@ -211,7 +237,8 @@ export class WeaponRenderer {
   }
 
   /**
-   * @param {Array} parts      [{ primitive, textures: {albedo, roughMetal, normal, occlusion}, roughMetalSrgb, pearlescentScale }]
+   * @param {Array} parts      [{ primitive, textures: {albedo, roughMetal, normal, occlusion}, roughMetalSrgb,
+   *                             normalSrgb, occlusionSrgb, layout, sheenScale, pearlescentScale, iridescence }]
    * @param {object} camera    { viewProjection, position, basis: [right, up, forward] }
    */
   draw(parts, camera, viewport) {
@@ -253,6 +280,10 @@ export class WeaponRenderer {
         gl.bindSampler(unit, part.sampler);
       });
       setUniform(gl, uniforms.uRoughMetalSrgb, part.roughMetalSrgb);
+      setUniform(gl, uniforms.uNormalSrgb, part.normalSrgb ?? false);
+      setUniform(gl, uniforms.uOcclusionSrgb, part.occlusionSrgb ?? false);
+      setUniform(gl, uniforms.uLayout, part.layout ?? 0);
+      setUniform(gl, uniforms.uSheenScale, part.sheenScale ?? 0);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       gl.bindVertexArray(part.primitive.vao);

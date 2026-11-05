@@ -42,6 +42,10 @@ def from_data(data):
             mat.textures[p["m_name"]] = p["m_pValue"]
     for p in data.get("m_stringAttributes", []):
         mat.attributes[p["m_name"]] = p["m_value"].replace("\\", "/")
+    for p in data.get("m_intAttributes", []):
+        mat.attributes[p["m_name"]] = p["m_nValue"]
+    for p in data.get("m_floatAttributes", []):
+        mat.attributes.setdefault(p["m_name"], round(p["m_flValue"], 6))
     mat.params.pop("MaterialLayerReferenceShaderId_1", None)
     return mat
 

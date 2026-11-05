@@ -8,7 +8,9 @@ exact and photos small.
 
 import hashlib
 import io
+import json
 import os
+import re
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -21,6 +23,8 @@ LOSSY_QUALITY = 90
 # Part of every file name: bump it when the encoding changes, so that clients holding the old
 # files (served as immutable) fetch the new ones. 2: channels resized separately.
 ENCODING_VERSION = b"2"
+_FILE = re.compile(r"^\[\d+/\d+\] (\S+)$", re.M)
+_REFLECTIVITY = re.compile(r"^Reflectivity\s*=\s*\(([^)]*)\)", re.M)
 FLOAT_MAX_SIZE = 512  # float maps (position maps of the spray styles) are smooth: 512 is plenty
 
 
@@ -113,6 +117,30 @@ class TextureStore:
                 self.entries[path] = job.result()
                 if n % 100 == 0:
                     log(f"  textures {n}/{len(ready)}")
+
+    def averages(self, vtex_paths, batch=200):
+        """The average color the game stores in each texture (its "reflectivity"), cached in the work dir.
+
+        Shaders read it with TextureAverageColor(): the glove shader pivots its contrast on it.
+        """
+        cache_path = os.path.join(self.work_dir, "averages.json")
+        cache = json.load(open(cache_path)) if os.path.exists(cache_path) else {}
+        todo = sorted({p for p in vtex_paths if p not in cache})
+        for i in range(0, len(todo), batch):
+            text = vrf.dump_blocks(self.vpk, [p + "_c" for p in todo[i:i + batch]], "DATA")
+            heads = list(_FILE.finditer(text))
+            for n, head in enumerate(heads):
+                end = heads[n + 1].start() if n + 1 < len(heads) else len(text)
+                found = _REFLECTIVITY.search(text, head.end(), end)
+                if found:
+                    cache[head.group(1)[:-2]] = [round(float(x), 6) for x in found.group(1).split(",")]
+        if todo:
+            os.makedirs(self.work_dir, exist_ok=True)
+            with open(cache_path, "w") as f:
+                json.dump(cache, f)
+        for path in vtex_paths:
+            if path in self.entries and path in cache:
+                self.entries[path]["average"] = cache[path]
 
     def _png(self, vtex):
         base = os.path.join(self.work_dir, os.path.splitext(vtex)[0])

@@ -18,7 +18,8 @@ const clone = value => (value === undefined ? undefined : JSON.parse(JSON.string
 
 /**
  * @param {object} recipe  paint recipe (paint JSON "recipe" field)
- * @param {object} model   weapon model: { target: {...values}, attributes: { composite_inputs: {...values} } }
+ * @param {object} model   weapon model: { target: {...values}, attributes: { composite_inputs: {...values} },
+ *                         targetAttributes: { name: number } }
  * @param {object} item    { seed: number, wear: number }
  * @returns {{ passes: Array<{target: string, resolution: number, values: object}>, material: object, rolled: object }}
  */
@@ -28,10 +29,16 @@ export function runRecipe(recipe, model, { seed, wear }) {
     if (def.kind === "values") containers[alias] = { values: clone(def.values), bounds: def.bounds || {} };
     else if (def.kind === "target") containers[alias] = { values: clone(model.target), bounds: {} };
     else if (def.kind === "target_attribute") containers[alias] = { values: clone(model.attributes?.[def.attribute] ?? {}), bounds: {} };
+    else if (def.kind === "target_attribute_value") {
+      // one value read from an attribute of the target material (gloves: "left", "seed_offset")
+      const value = model.targetAttributes?.[def.attribute];
+      containers[alias] = { values: value === undefined ? {} : { [def.attribute]: value }, bounds: {} };
+    }
     else throw new Error(`unknown container kind ${def.kind}`);
   }
   if (containers.econ_instance) {
     containers.econ_instance.values.g_nRandomSeed = seed;
+    containers.econ_instance.values.g_nRandomSeedAlt = seed;  // gloves with seed_offset (assumption)
     containers.econ_instance.values.g_flWearAmount = wear;
   }
 
@@ -76,7 +83,10 @@ function applyStep(step, values, containers) {
       break;
     case "copy": {
       const v = source(containers, step.from).values[step.property];
-      if (v !== undefined && v !== null) values[step.to] = clone(v);
+      if (v === undefined || v === null) break;
+      // "alias.name" writes into a container (gloves: the left hand's pattern offset)
+      const [alias, name] = step.to.includes(".") ? step.to.split(".") : [null, step.to];
+      (alias ? source(containers, alias).values : values)[name] = clone(v);
       break;
     }
     case "set":

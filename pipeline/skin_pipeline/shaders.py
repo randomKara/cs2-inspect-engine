@@ -5,7 +5,7 @@ csgo_customweapon. The engine runs them as they are, after these mechanical rewr
 
   - the uniform block struct becomes plain uniforms (`_Globals_.g_vColor0` -> `g_vColor0`);
   - separate `texture2D` + `sampler` objects become `sampler2D` uniforms. A texture read
-    with two different samplers gets one uniform per pair (`g_tPattern__g_sTrilinearWrap`);
+    with two different samplers gets one uniform per pair (`g_tPattern_with_g_sTrilinearWrap`; GLSL reserves "__");
   - layout qualifiers WebGL2 rejects are dropped, and `saturate` is defined.
 
 The metadata records, for each sampler2D uniform, which texture and which sampler state it
@@ -58,7 +58,7 @@ def convert(source):
         samplers_per_texture.setdefault(tex, set()).add(samp)
     bindings = []
     for tex, samp in pairs:
-        name = tex if len(samplers_per_texture[tex]) == 1 else f"{tex}__{samp}"
+        name = tex if len(samplers_per_texture[tex]) == 1 else f"{tex}_with_{samp}"
         bindings.append({"uniform": name, "texture": tex, "sampler": samp})
     lookup = {(b["texture"], b["sampler"]): b["uniform"] for b in bindings}
     body = _COMBINED.sub(lambda m: lookup[(m.group(1), m.group(2))], body)
@@ -119,11 +119,11 @@ def write_json(path, data):
         json.dump(data, f, indent=1)
 
 
-def build(dump_dir, combo_list_file, vfx_file, out_dir, log=print):
-    """Converts every dumped combo to <out_dir>/shaders/<id>.frag and writes shaders/index.json."""
+def build(dump_dir, combo_list_file, vfx_file, out_dir, name="csgo_customweapon", log=print):
+    """Converts every dumped combo to <out_dir>/shaders/<name>/<id>.frag and writes its index.json."""
     combos = parse_combo_list(open(combo_list_file).read())
     defaults, srgb = parse_parameters(open(vfx_file).read())
-    target = f"{out_dir}/shaders"
+    target = f"{out_dir}/shaders/{name}"
     os.makedirs(target, exist_ok=True)
     programs = {}
     for path in sorted(glob.glob(f"{dump_dir}/*.glsl")):
@@ -131,12 +131,12 @@ def build(dump_dir, combo_list_file, vfx_file, out_dir, log=print):
         glsl, meta = convert(open(path).read())
         with open(f"{target}/{combo_id}.frag", "w") as f:
             f.write(glsl)
-        programs[combo_id] = {"file": f"shaders/{combo_id}.frag", "textures": meta["textures"]}
+        programs[combo_id] = {"file": f"shaders/{name}/{combo_id}.frag", "textures": meta["textures"]}
     write_json(f"{target}/index.json", {
-        "shader": "csgo_customweapon",
+        "shader": name,
         "combos": combos,
         "defaults": defaults,
         "srgbTextures": srgb,
         "programs": programs,
     })
-    log(f"{len(programs)} composite shaders")
+    log(f"{name}: {len(programs)} composite shaders")

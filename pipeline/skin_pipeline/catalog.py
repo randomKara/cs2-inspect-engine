@@ -8,6 +8,7 @@ from . import keyvalues
 
 @dataclass
 class Weapon:
+    """A paintable item: a weapon, a knife or a pair of gloves (kind)."""
     defindex: int
     name: str                 # weapon_ak47
     display_name: str         # AK-47
@@ -16,6 +17,7 @@ class Weapon:
     weapon_length: float      # paint_data WeaponLength
     camera_angles: list = None   # inventory icon camera (pitch, yaw, roll), degrees
     camera_offset: list = None   # inventory icon camera offset
+    kind: str = "weapon"         # "weapon" | "gloves"
 
 
 @dataclass
@@ -30,8 +32,9 @@ class PaintKit:
     weapons: list = field(default_factory=list)
 
 
-# Keys like "[aq_oiled]weapon_ak47" in item sets and loot lists say a paint exists on a weapon.
-_PAIR = re.compile(r"^\[([^\]]+)\](weapon_[a-z0-9_]+)$")
+# Keys like "[aq_oiled]weapon_ak47" or "[sporty_light_blue]sporty_gloves" in item sets and loot
+# lists say a paint exists on an item.
+_PAIR = re.compile(r"^\[([^\]]+)\]([a-z0-9_]+)$")
 
 
 def _number_list(text):
@@ -72,10 +75,26 @@ class Catalog:
                     merged[k] = v
         return merged
 
+    def _prefab_chain(self, entry):
+        names, prefab = [], entry.get("prefab")
+        while prefab:
+            names.extend(prefab.split())
+            prefab = self.game["prefabs"].get(prefab.split()[0], {}).get("prefab")
+        return names
+
     def _read_weapons(self):
         weapons = {}
         for defindex, entry in self.game["items"].items():
-            if not defindex.isdigit() or not entry.get("name", "").startswith("weapon_"):
+            if not defindex.isdigit():
+                continue
+            if "hands_paintable" in self._prefab_chain(entry):
+                item = self._resolved(entry)
+                weapons[entry["name"]] = Weapon(
+                    defindex=int(defindex), name=entry["name"],
+                    display_name=self.text(item.get("item_name", entry["name"])),
+                    model=item["model_player"], uv_scale=1.0, weapon_length=36.0, kind="gloves")
+                continue
+            if not entry.get("name", "").startswith("weapon_"):
                 continue
             item = self._resolved(entry)
             paint = item.get("paint_data", {}).get("PaintableMaterial0")

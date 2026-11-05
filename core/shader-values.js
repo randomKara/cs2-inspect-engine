@@ -1,6 +1,6 @@
 /**
  * From the values of one composite pass to the uniforms and static combo of the game's
- * csgo_customweapon pixel shader.
+ * composite pixel shaders: csgo_customweapon (weapons, knives) and csgo_customglove (gloves).
  *
  * Material values are what an artist sets (colors in gamma space, rotations in degrees...).
  * The shader reads derived values: each "Expression(...)" of the shader source is ported
@@ -42,14 +42,19 @@ function transform(v, prefix, { rotation = 0, sizeMode = "uvScale", scaleName, o
   return texCoordTransform(scale, rot, ox, oy);
 }
 
+/** linear to sRGB gamma, per channel (the shader's SrgbLinearToGamma). */
+const linearToSrgb = c => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+
 /**
  * Uniform values for one pass.
  * @param {object} values   the pass values (runRecipe output)
  * @param {object} defaults shader parameter defaults: name -> number[]
+ * @param {string} shader   csgo_customweapon | csgo_customglove
  * @returns {object} uniform name -> number | number[]. Transforms for the vertex shader are
  *   prefixed "vs_" (see SIZE_MODES); the unprefixed ones are the pixel shader's.
  */
-export function shaderUniforms(values, defaults) {
+export function shaderUniforms(values, defaults, shader = "csgo_customweapon") {
+  if (shader === "csgo_customglove") return gloveUniforms(values, defaults);
   const v = values;
   const get = name => v[name] ?? defaults[name];
   const out = {};
@@ -94,6 +99,52 @@ export function shaderUniforms(values, defaults) {
   return out;
 }
 
+/**
+ * The glove shader's rotate-about-the-centre transform (its two rows), as written in its
+ * expressions: rotate by `degrees` around (0.5, 0.5), scale, then offset.
+ */
+function centredTransform(degrees, scale, [ox, oy] = [0, 0]) {
+  const a = degrees * 3.14159 / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  const half = 0.5 / (scale !== 0 ? scale : 1);
+  const p = half * c + half * s;   // v7 of the expression
+  const q = half * c - p * s;      // v8
+  return [
+    [c * scale, -s * scale, 0, scale * c * p - scale * s * q + (ox - 0.5)],
+    [s * scale, c * scale, 0, scale * s * p + scale * c * q + (oy - 0.5)],
+  ];
+}
+
+/**
+ * csgo_customglove, combo S_BACKWARDS_COMPATIBILITY = 0: the layered textile paints (four
+ * detail/damage/grunge layers picked by a layer mask, a tinted pattern). Every glove paint
+ * uses it. The pixel shader computes all its texture coordinates from the mesh UV.
+ */
+function gloveUniforms(values, defaults) {
+  const v = { ...defaults, ...values };
+  const out = { ...v };
+  out.g_bPattern = num(v.F_PATTERN) ? 1 : 0;
+  out.g_nOutputMode = num(v.F_OUTPUT_MODE);
+  out.g_fWearProgress = linearToSrgb(Math.min(1, Math.max(0, num(v.g_fWearProgress))));
+  out.g_fFlipFixup = num(v.g_bFlipFixup) ? -1 : 1;
+  out.g_fPaintShadowPower = Math.max(0.01, num(v.g_fPaintThickness) * 0.15);
+  out.g_nPatternReplaceIndex = num(v.g_nPatternReplaceIndex) - 1;
+  out.g_vTextileAlbedoLevels = levels([-0.045, 0.6, 1]);
+  out.g_vMetallicTextileAlbedoLevels = levels([-0.08, 0.6, 1.08]);
+  for (let i = 1; i <= 4; i++) out[`g_fDetailBlackPointCompensation${i}`] = 1 - num(v[`g_fDetailBlackPoint${i}`]);
+  for (let i = 1; i <= 8; i++) out[`g_vColorTint${i}`] = vec(v[`g_vColorTint${i}`], 3);
+
+  const flip = num(v.g_bFlipFixup) !== 0;
+  const pattern = num(v.g_fPatternTexCoordRotation);
+  const grunge = num(v.g_fGrungeTexCoordRotation);
+  const rows = (name, [r0, r1]) => { out[`${name}0`] = r0; out[`${name}1`] = r1; };
+  rows("g_vPatternTexCoordXform", centredTransform(flip ? -pattern : pattern, num(v.g_fPatternTexCoordScale), vec(v.g_fPatternTexCoordOffset, 2)));
+  rows("g_vPatternTexRotationXform", centredTransform(flip ? pattern : -pattern, 1));
+  rows("g_vGrungeTexCoordXform", centredTransform(grunge, num(v.g_fGrungeTexCoordScale), vec(v.g_fGrungeTexCoordOffset, 2)));
+  rows("g_vGrungeTexRotationXform", centredTransform(-grunge, 1));
+  return out;
+}
+
 /** The static combo the game compiles for these values: S_* switch -> value. */
 export function staticCombo(values, combos) {
   const out = {};
@@ -116,10 +167,11 @@ export function staticComboId(combo, combos) {
 }
 
 /**
- * Textures the shader reads with sRGB decoding. The game declares this per texture; the
- * pattern is a color image for the custom-texture styles (6, 7, 8) and a mask otherwise.
+ * Textures the shader reads with sRGB decoding. The game declares this per texture; on
+ * weapons the pattern is a color image for the custom-texture styles (6, 7, 8) and a mask
+ * otherwise; on gloves (combo 0) it is a palette mask.
  */
-export function readsSrgb(textureName, paintStyle, srgbTextures) {
-  if (textureName === "g_tPattern") return paintStyle >= 6;
+export function readsSrgb(textureName, paintStyle, srgbTextures, shader = "csgo_customweapon") {
+  if (textureName === "g_tPattern") return shader === "csgo_customweapon" && paintStyle >= 6;
   return srgbTextures.includes(textureName);
 }

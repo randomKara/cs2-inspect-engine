@@ -56,14 +56,19 @@ def build_variants(vpk, weapon, glb_path, materials):
     for prim, (_, _, mesh_index) in zip(prims, calls):
         prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
     meshes.drop_stray_ammo(prims)
+    pairs = list(zip(prims, calls))
+    if weapon.kind == "gloves":
+        pairs = _glove_parts(pairs, materials)
 
     variants = {}
-    for prim, (_, material_path, _) in zip(prims, calls):
+    for prim, (_, material_path, _) in pairs:
         variant = "legacy" if "legacy" in prim["mesh"] else "hd"
         material = materials[material_path]
         inputs_path = material.attributes.get("composite_inputs")
-        role = "paint" if inputs_path else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
-        part = {"material": material_path, "role": role, "target": _render_values(material)}
+        painted = bool(inputs_path) or material.attributes.get("composite_target") == "true"
+        role = "paint" if painted else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
+        part = {"material": material_path, "role": role, "target": _render_values(material),
+                "attributes": {k: v for k, v in material.attributes.items() if not isinstance(v, str)}}
         if inputs_path:
             part["compositeInputs"] = materials[inputs_path].values()
         prim.update(material=material_path, role=role)
@@ -71,6 +76,19 @@ def build_variants(vpk, weapon, glb_path, materials):
         v["primitives"].append(prim)
         v["parts"].append(part)
     return variants
+
+
+def _glove_parts(pairs, materials):
+    """Gloves: the detailed (viewmodel) mesh, gloves only (no bare arms), hands side by side.
+
+    In the rest pose the arms are spread (a T-pose): each hand is moved towards the centre.
+    """
+    names = {p["mesh"] for p, _ in pairs}
+    mesh = "viewmodel" if "viewmodel" in names else sorted(names)[0]
+    kept = [(p, c) for p, c in pairs if p["mesh"] == mesh
+            and materials[c[1]].attributes.get("composite_target") == "true"]
+    meshes.pack_hands([p for p, _ in kept])
+    return kept
 
 
 def materials_of(vpk, model):

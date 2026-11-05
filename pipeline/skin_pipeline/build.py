@@ -44,9 +44,9 @@ class Build:
         if not os.path.exists(os.path.join(self.raw, "scripts/items/items_game.txt")):
             self.log("extracting items_game.txt and English strings")
             vrf.extract(self.vpk, self.raw, ["scripts/items/items_game.txt", "resource/csgo_english.txt"], decompile=False)
-        if not glob.glob(os.path.join(self.raw, "weapons/paints/**/*.vcompmat"), recursive=True):
+        if not glob.glob(os.path.join(self.raw, "gloves/paints/*.vcompmat")):
             self.log("extracting paint composite materials")
-            vrf.extract(self.vpk, self.raw, ["weapons/paints/"], extensions=["vcompmat_c"])
+            vrf.extract(self.vpk, self.raw, ["weapons/paints/", "gloves/paints/"], extensions=["vcompmat_c"])
 
     def load_materials(self, paths, strict=True):
         todo = [p for p in set(paths) if p not in self.materials]
@@ -63,7 +63,9 @@ class Build:
     def paint_files(self):
         """paint name -> .vcompmat resource path."""
         out = {}
-        for path in glob.glob(os.path.join(self.raw, "weapons/paints/**/*.vcompmat"), recursive=True):
+        found = glob.glob(os.path.join(self.raw, "weapons/paints/**/*.vcompmat"), recursive=True)
+        found += glob.glob(os.path.join(self.raw, "gloves/paints/*.vcompmat"))
+        for path in found:
             name = os.path.basename(path)[:-len(".vcompmat")]
             if not name.startswith("_"):
                 out[name] = os.path.relpath(path, self.raw)
@@ -86,6 +88,7 @@ class Build:
                 "legacyModel": kit.legacy_model, "wear": [kit.wear_min, kit.wear_max],
                 "rarity": kit.rarity, "weapons": kit.weapons,
                 "style": recipe["containers"]["paint"]["values"].get("F_PAINT_STYLE", 0),
+                "compositeShader": self.materials[recipe["containers"]["paint"]["material"]].shader.removesuffix(".vfx"),
                 "composite": files[kit.name], "recipe": recipe,
             }
         return out
@@ -121,7 +124,7 @@ class Build:
                 shutil.move(tmp, os.path.join(self.out, mesh))
                 models_out[variant] = {"mesh": mesh, "parts": data["parts"]}
             out[name] = {
-                "name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model,
+                "name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model, "kind": w.kind,
                 "paintData": {"uvScale": w.uv_scale, "weaponLength": w.weapon_length},
                 "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
                 "models": models_out,
@@ -151,6 +154,8 @@ class Build:
                     node.update(url=entry["files"]["full"], width=entry["width"], height=entry["height"])
                     if "format" in entry:
                         node["format"] = entry["format"]
+                    if "average" in entry:
+                        node["average"] = entry["average"]
                     if "small" in entry["files"]:
                         node["small"] = entry["files"]["small"]
             for v in node.values():
@@ -178,6 +183,7 @@ class Build:
         refs = self.texture_refs(paints, set()) | self.texture_refs(weapon_data, set())
         self.log(f"converting {len(refs)} textures")
         self.textures.convert(refs, log=self.log)
+        self.textures.averages(refs)
         self.link_textures(paints)
         self.link_textures(weapon_data)
 
@@ -198,7 +204,7 @@ class Build:
                 index.update({k: v for k, v in json.load(f).items() if k in ("weapons", "paints")})
         for name, w in weapon_data.items():
             index["weapons"][name] = {"defindex": w["defindex"], "displayName": w["displayName"],
-                                      "variants": sorted(w["models"])}
+                                      "kind": w.get("kind", "weapon"), "variants": sorted(w["models"])}
         for name, p in paints.items():
             index["paints"][name] = {"index": p["index"], "displayName": p["displayName"], "style": p["style"],
                                      "legacyModel": p["legacyModel"], "wear": p["wear"], "rarity": p["rarity"],

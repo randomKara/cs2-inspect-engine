@@ -48,15 +48,18 @@ shaderdump() {
 }
 
 if [[ "$step" == all || "$step" == shaders ]]; then
-  shaders=/game/game/csgo/shaders_vulkan_dir.vpk
-  vrf -i "$shaders" -o /work/shaders -f shaders/vfx/csgo_customweapon_vulkan_50_ >/dev/null
-  vrf -i "$shaders" -o /work/shaders -d -f shaders/vfx/csgo_customweapon_vulkan_50_features.vcs >/dev/null
-  ps=/work/shaders/shaders/vfx/csgo_customweapon_vulkan_50_ps.vcs
-  shaderdump list "$ps" > "$WORK_DIR/shaders/combos.txt"
-  rm -rf "$WORK_DIR/shaders/glsl"
-  shaderdump all "$ps" /work/shaders/glsl
-  python_step shaders --dump /work/shaders/glsl --combos /work/shaders/combos.txt \
-    --vfx /work/shaders/shaders/vfx/csgo_customweapon_vulkan_50.vfx --out /out
+  # Composite shaders: weapons and gloves. Each gets assets/shaders/<name>/.
+  vpk=/game/game/csgo/shaders_vulkan_dir.vpk
+  for name in csgo_customweapon csgo_customglove; do
+    vrf -i "$vpk" -o /work/shaders -f "shaders/vfx/${name}_vulkan_50_" >/dev/null
+    vrf -i "$vpk" -o /work/shaders -d -f "shaders/vfx/${name}_vulkan_50_features.vcs" >/dev/null
+    ps=/work/shaders/shaders/vfx/${name}_vulkan_50_ps.vcs
+    shaderdump list "$ps" > "$WORK_DIR/shaders/$name.combos.txt"
+    rm -rf "$WORK_DIR/shaders/glsl/$name"
+    shaderdump all "$ps" "/work/shaders/glsl/$name"
+    python_step shaders --name "$name" --dump "/work/shaders/glsl/$name" --combos "/work/shaders/$name.combos.txt" \
+      --vfx "/work/shaders/shaders/vfx/${name}_vulkan_50.vfx" --out /out
+  done
 fi
 
 if [[ "$step" == all || "$step" == assets ]]; then

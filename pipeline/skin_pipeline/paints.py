@@ -166,6 +166,9 @@ class PaintReader:
                 entry = {"kind": _DYNAMIC_SOURCES[source]}
                 if source == "CONTAINER_SOURCE_TYPE_MATERIAL_FROM_TARGET_ATTR":
                     entry["attribute"] = c["m_strAttrName"]
+            elif source == "CONTAINER_SOURCE_TYPE_VARIABLE_FROM_TARGET_ATTR":
+                # one value read from an attribute of the target material (e.g. gloves: "left")
+                entry = {"kind": "target_attribute_value", "attribute": c["m_strAttrNameForVar"]}
             elif source == "CONTAINER_SOURCE_TYPE_SPECIFIC_MATERIAL":
                 vmat = c["m_strSpecificContainerMaterial"]
                 entry = {"kind": "values", "material": vmat, "values": self.material(vmat).values()}

@@ -41,6 +41,19 @@ void main() {
 }
 `;
 
+// csgo_customglove, S_BACKWARDS_COMPATIBILITY = 0: the pixel shader only reads the mesh UV.
+const GLOVE_VERTEX_SHADER = `#version 300 es
+layout(location = 0) in vec2 aUv;
+out vec4 input_0;
+
+void main() {
+  input_0 = vec4(aUv, aUv);
+  gl_Position = vec4(aUv * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+const VERTEX_SHADERS = { csgo_customweapon: VERTEX_SHADER, csgo_customglove: GLOVE_VERTEX_SHADER };
+
 /** RsTextureAddressMode_t, used by the pattern's "dynamic" sampler. */
 const ADDRESS_MODES = ["wrap", "mirror", "clamp", "border", "mirrorOnce"];
 
@@ -76,7 +89,8 @@ export class Compositor {
       const info = this.index.programs[comboId];
       if (!info) throw new Error(`static combo ${comboId} is not compiled in the game's shader`);
       const promise = this.fetchText(info.file).then(source => {
-        const p = compileProgram(this.gl, VERTEX_SHADER, source, `composite ${comboId}`);
+        const vertex = VERTEX_SHADERS[this.index.shader] ?? VERTEX_SHADER;
+        const p = compileProgram(this.gl, vertex, source, `${this.index.shader} ${comboId}`);
         return { ...p, textures: info.textures };
       });
       this.programs.set(comboId, promise);

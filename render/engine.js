@@ -35,10 +35,15 @@ export class SkinEngine {
    *   preserveDrawingBuffer: keep the frame for screenshots
    */
   static async create(canvas, options = {}) {
-    const engine = new SkinEngine(canvas, options);
-    engine.shaderIndex = await engine.fetchJson("shaders/index.json");
-    engine.compositor = new Compositor(engine.gl, engine.shaderIndex, path => engine.fetchText(path));
-    return engine;
+    return new SkinEngine(canvas, options);
+  }
+
+  /** The composite shader of a paint (csgo_customweapon, csgo_customglove), loaded once. */
+  compositor(name) {
+    return this.cached(`compositor:${name}`, async () => {
+      const index = await this.fetchJson(`shaders/${name}/index.json`);
+      return new Compositor(this.gl, index, path => this.fetchText(path));
+    });
   }
 
   constructor(canvas, options) {
@@ -175,28 +180,31 @@ export class SkinEngine {
         return;
       }
 
-      const model = { target, attributes: { composite_inputs: part.info.compositeInputs } };
+      const model = { target, attributes: { composite_inputs: part.info.compositeInputs }, targetAttributes: part.info.attributes };
       const result = runRecipe(paintData.recipe, model, { seed, wear });
+      const compositor = await this.compositor(paintData.compositeShader ?? "csgo_customweapon");
+      const shaders = compositor.index;
       const cap = this.quality === "low" ? 1024 : 2048;
       const rendered = {};
       for (const pass of result.passes) {
-        const combo = staticCombo(pass.values, this.shaderIndex.combos);
-        const program = await this.compositor.program(String(staticComboId(combo, this.shaderIndex.combos)));
+        const combo = staticCombo(pass.values, shaders.combos);
+        const program = await compositor.program(String(staticComboId(combo, shaders.combos)));
         const names = program.textures.map(t => t.texture);
-        const loaded = await Promise.all(names.map(n => this.texture(pass.values[n], readsSrgb(n, style, this.shaderIndex.srgbTextures))));
+        const loaded = await Promise.all(names.map(n => this.texture(pass.values[n], readsSrgb(n, style, shaders.srgbTextures, shaders.shader))));
         const byName = Object.fromEntries(names.map((n, i) => [n, loaded[i] ?? (n === "g_tNormal" ? this.defaults.normal : this.defaults.white)]));
-        const uniforms = shaderUniforms(pass.values, this.shaderIndex.defaults);
+        const uniforms = shaderUniforms(pass.values, shaders.defaults, shaders.shader);
         if (!current()) return;
         const size = Math.min(cap, pass.resolution || cap);
-        const rt = this.compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
-        this.compositor.draw(program, uniforms, n => byName[n], rt);
+        const rt = compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
+        compositor.draw(program, uniforms, n => byName[n], rt);
         rendered[pass.target] = rt.texture;
       }
       const material = result.material;
-      const [normal, occlusion] = await Promise.all([
-        this.texture(material.g_tNormal ?? target.g_tNormal, false),
-        this.texture(target.g_tAmbientOcclusion, false),
-      ]);
+      // A slot the recipe generated (gloves also generate their normal and occlusion maps) uses its pass.
+      const slot = async (name, srgb) => rendered[name] && material[name]?.generated !== undefined
+        ? rendered[name]
+        : this.texture(material[name]?.texture ? material[name] : target[name], srgb);
+      const [normal, occlusion] = await Promise.all([slot("g_tNormal", false), slot("g_tAmbientOcclusion", false)]);
       if (!current()) return;
       part.textures = {
         albedo: rendered.g_tColor ?? this.defaults.white,
@@ -204,8 +212,14 @@ export class SkinEngine {
         normal: normal ?? this.defaults.normal,
         occlusion: occlusion ?? this.defaults.white,
       };
+      const generated = name => rendered[name] !== undefined && material[name]?.generated !== undefined;
       part.roughMetalSrgb = true;
+      part.normalSrgb = generated("g_tNormal");
+      part.occlusionSrgb = generated("g_tAmbientOcclusion");
       const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
+      // Gloves render with csgo_character: roughness in the normal map, cloth sheen.
+      part.layout = shaders.shader === "csgo_customglove" ? 1 : 0;
+      part.sheenScale = part.layout ? first(material.g_flSheenScale ?? 0.667) : 0;
       part.pearlescentScale = first(material.g_flPearlescentScale);
       part.iridescence = first(material.F_IRIDESCENCE)
         ? [first(material.g_flIridescentStrength), first(material.g_flIridescentScale), first(material.g_flIridescentHueShift)]
