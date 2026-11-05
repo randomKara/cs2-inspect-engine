@@ -215,19 +215,25 @@ export class SkinEngine {
 
   // -- camera and drawing ---------------------------------------------------------------------
 
-  /** Frames the weapon from its side: the camera looks along the model's thinnest axis. */
+  /**
+   * Frames the weapon from its side: the camera looks along the model's thinnest axis, the
+   * longest axis runs across the screen and the remaining one points up. Guns are modelled
+   * lying down and knives standing up; both end up horizontal.
+   */
   frame() {
     const bounds = this.item.parts.reduce((b, p) => ({
       min: b.min.map((v, i) => Math.min(v, p.primitive.bounds.min[i])),
       max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
     }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
     const size = vec3.sub(bounds.max, bounds.min);
+    const [thin, mid] = [0, 1, 2].sort((a, b) => size[a] - size[b]);
+    const unit = i => [0, 1, 2].map(k => (k === i ? 1 : 0));
     this.orbit.target = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
     this.orbit.radius = vec3.length(size) / 2;
     this.orbit.size = size;
-    const thin = size.indexOf(Math.min(...size));
-    // yaw 0 looks along -z; turn so that the thinnest axis faces the camera.
-    this.orbit.yaw = thin === 0 ? Math.PI / 2 : 0;
+    this.orbit.front = unit(thin);
+    this.orbit.up = unit(mid);
+    this.orbit.yaw = 0;
     this.orbit.pitch = 0.08;
     this.fit();
   }
@@ -249,10 +255,12 @@ export class SkinEngine {
     return aspect < 1 ? 2 * Math.atan(Math.tan(fov / 2) / aspect) : fov;
   }
 
+  /** Camera axes for the orbit angles, in the weapon's frame (front = side view, up = screen up). */
   basis() {
-    const { yaw, pitch } = this.orbit;
-    const forward = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
-    const right = vec3.normalize(vec3.cross([0, 1, 0], forward));
+    const { yaw, pitch, front = [0, 0, 1], up: frameUp = [0, 1, 0] } = this.orbit;
+    const side = vec3.cross(frameUp, front);
+    const forward = vec3.add(vec3.add(vec3.scale(front, Math.cos(yaw) * Math.cos(pitch)), vec3.scale(side, Math.sin(yaw) * Math.cos(pitch))), vec3.scale(frameUp, Math.sin(pitch)));
+    const right = vec3.normalize(vec3.cross(frameUp, forward));
     return { forward, right, up: vec3.cross(forward, right) };
   }
 
@@ -276,7 +284,7 @@ export class SkinEngine {
     const radius = this.orbit.radius ?? 1;
     const near = Math.max(0.01, distance - radius * 2);
     const proj = perspective(this.verticalFov(), aspect, near, distance + radius * 2);
-    return { viewProjection: multiply(proj, lookAt(position, target)), position, basis: [right, up, forward] };
+    return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward] };
   }
 
   render() {

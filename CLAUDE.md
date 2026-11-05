@@ -27,3 +27,4 @@ Browser checks: headless Chromium through Playwright; on the NVIDIA server use
 `--use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE` with the device nodes and driver
 libraries bound into the container (see shot/run.sh). Without a GPU, SwiftShader works but is
 about 300x slower for composites.
+- The `skin-engine-shot` image copies `core/`, `render/`, `viewer/`, `examples/`, `shot/`: rebuild it (and restart the container) after changing them.
