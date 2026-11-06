@@ -33,11 +33,12 @@ function defaultQuality() {
 function liquidValues(target, dynamic = {}) {
   // view: the camera's up, right and forward in the model's glTF space. The world is the view's:
   // its up is the screen's, so the liquid falls to the bottom of the screen however the item is
-  // turned. The model's up (the liquid_surface bone's: Source z, glTF y) is read in that world.
+  // turned. The liquid_surface bone is read upright, as in the game's inspect view, where the
+  // charm hangs still and the camera turns: the material's tilt terms (a charm swinging on a
+  // weapon: gravity pushed past the bone's tilt, more agitation) stay at rest.
   return (seed, view) => {
     const W = { x: view.forward, y: vec3.cross(view.up, view.forward), z: view.up };
-    const modelUp = [W.x[1], W.y[1], W.z[1]];
-    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": modelUp };
+    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": [0, 0, 1] };
     const value = name => {
       if (dynamic[name]) try { return evaluate(dynamic[name], vars); } catch { /* the static value */ }
       return target[name] ?? LIQUID_DEFAULTS[name] ?? 0;
@@ -471,7 +472,7 @@ export class SkinEngine {
   }
 
   /** Distance at which the box fills the view with a small margin, for the current angles. */
-  fit(margin = 1.35) {
+  fit(margin = 1.8) {
     const { right, up, forward } = this.basis();
     const half = this.orbit.size.map(v => v / 2);
     const extent = axis => half.reduce((sum, h, i) => sum + Math.abs(axis[i]) * h, 0);
