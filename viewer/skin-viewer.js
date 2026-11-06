@@ -48,12 +48,20 @@ class SkinViewer extends HTMLElement {
   connectedCallback() {
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this);
+    // items that move by themselves (liquids) are animated only while on screen
+    this.visible = true;
+    this.visibilityObserver = new IntersectionObserver(([entry]) => {
+      this.visible = entry.isIntersecting;
+      this.animate();
+    });
+    this.visibilityObserver.observe(this);
     this.attachControls();
     this.update();
   }
 
   disconnectedCallback() {
     this.resizeObserver?.disconnect();
+    this.visibilityObserver?.disconnect();
     // Browsers keep only a few WebGL contexts alive: free this one when the element leaves the
     // page (unless it is only moved, i.e. connected again right away).
     setTimeout(() => {
@@ -141,6 +149,23 @@ class SkinViewer extends HTMLElement {
       await this.engine.idle();  // the next repaint waits for the GPU: no backlog on slow GPUs
     } else await this.engine.load(item);
     this.dispatchEvent(new CustomEvent("skin-load", { detail: { ...item, ms: performance.now() - start } }));
+    this.animate();
+  }
+
+  /** Repaints every frame while the item moves by itself (a liquid) and is on screen. */
+  animate() {
+    if (this.animating || !this.visible || !this.engine?.animated()) return;
+    this.animating = true;
+    const frame = now => {
+      if (!this.isConnected || !this.visible || !this.engine?.animated()) {
+        this.animating = false;
+        return;
+      }
+      this.engine.tick(now / 1000);
+      this.engine.render();
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   }
 
   /**

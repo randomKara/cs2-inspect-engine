@@ -33,12 +33,13 @@ function defaultQuality() {
 function liquidValues(target, dynamic = {}) {
   // view: the camera's up, right and forward in the model's glTF space. The world is the view's:
   // its up is the screen's, so the liquid falls to the bottom of the screen however the item is
-  // turned. The liquid_surface bone is read upright, as in the game's inspect view, where the
-  // charm hangs still and the camera turns: the material's tilt terms (a charm swinging on a
-  // weapon: gravity pushed past the bone's tilt, more agitation) stay at rest.
-  return (seed, view) => {
+  // turned. boneUp: the liquid_surface bone's up in the model's glTF space, swung by the cloth
+  // pendulum (LiquidPendulum); without one, the bone hangs at rest, straight up.
+  return (seed, view, boneUp = null) => {
     const W = { x: view.forward, y: vec3.cross(view.up, view.forward), z: view.up };
-    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": [0, 0, 1] };
+    // (a unit vector: rounding must not take z past 1, the material takes pow(1 - z, ...))
+    const up = boneUp ? [vec3.dot(boneUp, W.x), vec3.dot(boneUp, W.y), Math.min(1, vec3.dot(boneUp, W.z))] : [0, 0, 1];
+    const vars = { $KeychainSeed: seed / 100000, "$bone_upvector$liquid_surface": up };
     const value = name => {
       if (dynamic[name]) try { return evaluate(dynamic[name], vars); } catch { /* the static value */ }
       return target[name] ?? LIQUID_DEFAULTS[name] ?? 0;
@@ -66,6 +67,61 @@ function liquidValues(target, dynamic = {}) {
       },
     };
   };
+}
+
+/**
+ * The cloth pendulum that swings a liquid's liquid_surface bone (docs/cloth.md): a node hanging
+ * `length` inches under the bone on a rod, pulled down by `gravity` (in/s²), integrated as the
+ * game's cloth solver does (Verlet at the tick rate, then the rod). Simulated in the view's
+ * frame (inches; y is the screen's up), where gravity is constant and turning the item moves
+ * the bone. The bone's up points from the node to the bone.
+ */
+class LiquidPendulum {
+  static TICK = 1 / 64;  // the game's tick
+  // The model sets no damping (flPointDamping 0) and the client's own value is unknown: this one
+  // makes a swing settle in about a second, as filmed in the game's inspect view (docs/cloth.md).
+  static DAMPING = 4.6;  // per second, on the node's velocity
+
+  constructor({ anchor, length, gravity, hold }) {
+    this.anchor = anchor;     // the bone in the model (glTF metres)
+    this.hold = hold ?? anchor;  // where the game holds the cloth (its static nodes)
+    this.length = length;
+    this.gravity = gravity;
+    this.node = null;
+    this.time = 0;
+  }
+
+  /** The bone's position in the view frame (inches): basis rows right, up, forward (model space). */
+  static toView(point, pivot, { right, up, forward }) {
+    const d = vec3.scale(vec3.sub(point, pivot), 1 / 0.0254);
+    return [vec3.dot(d, right), vec3.dot(d, up), vec3.dot(d, forward)];
+  }
+
+  /** Advances to `time` (seconds), the bone being at `bone` (view frame). */
+  step(time, bone) {
+    if (!this.node || time - this.time > 0.25) {  // first step, or back after a long pause: at rest
+      this.node = [bone[0], bone[1] - this.length, bone[2]];
+      this.previous = this.node;
+      this.time = time;
+      return;
+    }
+    const keep = 1 - LiquidPendulum.DAMPING * LiquidPendulum.TICK;
+    const fall = this.gravity * LiquidPendulum.TICK * LiquidPendulum.TICK;
+    for (; this.time + LiquidPendulum.TICK <= time; this.time += LiquidPendulum.TICK) {
+      const x = this.node;
+      const next = vec3.add(x, vec3.scale(vec3.sub(x, this.previous), keep));
+      next[1] -= fall;
+      const arm = vec3.sub(next, bone);
+      this.previous = x;
+      this.node = vec3.add(bone, vec3.scale(arm, this.length / Math.max(vec3.length(arm), 1e-6)));  // the rod
+    }
+  }
+
+  /** The bone's up, view frame. */
+  up(bone) { return vec3.normalize(vec3.sub(bone, this.node)); }
+
+  /** Whether the node still moves (more than a hundredth of an inch per tick). */
+  moving() { return this.node !== null && vec3.length(vec3.sub(this.node, this.previous)) > 0.01; }
 }
 
 /** A StatTrak counter value (0 to 999999), or null for an item without StatTrak. */
@@ -158,6 +214,7 @@ export class SkinEngine {
     this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.orbit = { yaw: 0, pitch: 0, distance: 1, target: [0, 0, 0], fov: 0.5 };
     this.item = null;
+    this.clock = null;  // seconds, for things that move by themselves (liquids); null: still
   }
 
   // -- loading ------------------------------------------------------------------------------
@@ -226,7 +283,8 @@ export class SkinEngine {
 
     const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
-    this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak) };
+    this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
+      pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
     await this.prepare();
     if (first) this.frame();
     this.render();
@@ -579,6 +637,16 @@ export class SkinEngine {
     return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop };
   }
 
+  /** Whether the item moves by itself (a liquid): the page then calls tick() and render() each frame. */
+  animated() {
+    return Boolean(this.item?.parts.some(p => p.liquidValues));
+  }
+
+  /** Sets the clock that liquids move with (seconds; null keeps them still, as in screenshots). */
+  tick(seconds) {
+    this.clock = seconds;
+  }
+
   render() {
     if (!this.item) return;
     // parts still being painted (a newer prepare() took over) are not drawn yet; the StatTrak
@@ -588,7 +656,18 @@ export class SkinEngine {
       .filter(p => p.textures?.albedo && (p.info.role !== "stattrak" || stattrak !== null))
       .map(p => ({ ...p, sampler: this.meshSampler, statTrak: p.info.target?.F_STATTRAK ? stattrak : -1 }));
     const view = this.basis();
-    for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(this.item.seed, view);
+    const pendulum = this.item.pendulum;
+    let boneUp = null;
+    if (pendulum && this.clock !== null) {
+      // the game moves the cloth by its static nodes (a charm by its ring): the bone moves as
+      // if the item turned round them
+      const bone = LiquidPendulum.toView(pendulum.anchor, pendulum.hold, view);
+      pendulum.step(this.clock, bone);
+      const up = pendulum.up(bone);
+      boneUp = vec3.add(vec3.add(vec3.scale(view.right, up[0]), vec3.scale(view.up, up[1])), vec3.scale(view.forward, up[2]));
+    }
+    for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(this.item.seed, view, boneUp);
+    this.renderer.time = this.clock ?? 0;
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

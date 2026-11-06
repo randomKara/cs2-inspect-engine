@@ -169,12 +169,14 @@ is composed. It runs in glTF axes with lengths in inches, as the game's. What di
   the studio environment without a backdrop): set by `<skin-viewer background>` and the shot
   service, `engine.setBackdrop()` otherwise;
 - the map's lights, light probes and ambient are the studio's, rain is left out;
-- the clock is 0: the surface and the bubbles do not move;
-- the charm hangs at rest: `$bone_upvector$liquid_surface` = (0, 0, 1), gravity is the screen's
-  down however the item is turned. In the game that bone is driven by the model's cloth
-  simulation (its PHYS block's FeModel: node `liquid_surface` follows `joint3`, and
-  `$cloth_node_liquid_node_b` hangs 1 inch under it on a rod, gravity 180 in/s²), so the surface
-  swings and settles after a move; that simulation is not run (open).
+- the clock is the page's (`engine.tick()`, run by `<skin-viewer>`): the surface and the bubbles
+  move; screenshots keep it at 0;
+- gravity is the screen's down however the item is turned. `$bone_upvector$liquid_surface`
+  comes from the model's cloth pendulum (`liquidPendulum`, docs/cloth.md), integrated as the
+  game's solver does: a turn swings the surface, which settles in about a second. Only that
+  pendulum runs, not the rest of the charm's cloth (the body swinging on its ring), and its
+  damping is calibrated on game footage, the client's own value being unknown (approximate).
+  Screenshots show it at rest.
 
 The material's dynamic values are evaluated as in the game: the seed sets the level
 (`g_flLiquidLevelHeight`, 0.45-0.8) and the hue (`g_flLiquidColorHueShift`, 0-320°). Parameters

@@ -686,7 +686,7 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uCrop, crop);
     setUniform(gl, uniforms.uBackdropOn, Boolean(this.backdrop));
     if (this.backdrop) gl.uniform3fv(uniforms.uBackdrop.location, this.backdrop.flat());
-    setUniform(gl, uniforms.uLqTime, 0);
+    setUniform(gl, uniforms.uLqTime, this.time ?? 0);
     setUniform(gl, uniforms.uDebug, this.debug);
     const [right, up, forward] = camera.basis;
     gl.uniformMatrix3fv(uniforms.uCameraBasis.location, false, [...right, ...up, ...forward]);

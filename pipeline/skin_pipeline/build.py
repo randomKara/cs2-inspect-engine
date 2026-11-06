@@ -147,9 +147,16 @@ class Build:
                 "paintData": {"uvScale": w.uv_scale, "weaponLength": w.weapon_length},
                 "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
                 **({"view": weapons.view_of(w)} if weapons.view_of(w) else {}),
+                **({"liquidPendulum": pendulum} if (pendulum := self.liquid_pendulum(w, variants)) else {}),
                 "models": models_out,
             }
         return out
+
+    def liquid_pendulum(self, weapon, variants):
+        """The cloth pendulum of a model with a liquid part (weapons.liquid_pendulum), else None."""
+        if not any(p.get("shader", "").startswith("csgo_simple_liquid") for v in variants.values() for p in v["parts"]):
+            return None
+        return weapons.liquid_pendulum(self.vpk, weapon.model)
 
     # -- textures ---------------------------------------------------------------------------
 

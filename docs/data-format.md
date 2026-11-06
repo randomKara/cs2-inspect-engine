@@ -107,6 +107,10 @@ A value that is not a texture is a number, a boolean or an array of numbers.
   side; gloves in their game "icon_pose" (skinned from the model's skeleton), each stood up from
   its hand's bones, backs facing the camera, thumbs inwards, no hand or arm; charms hanging;
   the Dual Berettas as a crossed pair.
+- `liquidPendulum` (items with a liquid, the Butane Buddy): the cloth pendulum that swings the
+  `liquid_surface` bone, from the model's PHYS block (docs/cloth.md): `anchor` (the bone, glTF
+  metres), `length` (inches), `gravity` (in/s²), `hold` (the cloth's static nodes, glTF metres:
+  where the game moves it from).
 - `camera`: the game's inventory-icon camera (Source coordinates), kept for a future
   "inventory" view.
 

@@ -68,6 +68,34 @@ def attachments(vpk, model):
     return {m.group(1): (m.group(2), numbers(m.group(4)), numbers(m.group(3))) for m in _ATTACHMENT.finditer(text)}
 
 
+# A liquid (csgo_simple_liquid) reads the up vector of a "liquid_surface" bone that the model's
+# cloth simulation (PHYS block, m_pFeModel) swings: a node hanging under it on a rod. See
+# docs/cloth.md.
+_FE_LIST = lambda name: re.compile(name + r" =\s*\[(.*?)\n\t\t\]", re.S)
+
+
+def liquid_pendulum(vpk, model):
+    """{"anchor" (glTF metres), "length" (inches), "gravity" (in/s²), "hold" (glTF metres)} of the
+    pendulum that swings a model's liquid_surface bone, or None. hold: the centre of the cloth's
+    static nodes, where the game moves it from (a charm's ring)."""
+    text = vrf.resource_blocks(vpk, model + "_c")
+    fe = text[text.find("m_pFeModel"):]
+    names = re.findall(r'"([^"]*)"', _FE_LIST("m_CtrlName").search(fe).group(1)) if "m_CtrlName" in fe else []
+    if "liquid_surface" not in names:
+        return None
+    node = names.index("liquid_surface")
+    rods = [tuple(int(n) for n in m.group(1).split(",")) + (float(m.group(2)),)
+            for m in re.finditer(r"nNode = \[ (\d+, \d+) \]\s*flMaxDist = ([-\d.]+)", _FE_LIST("m_Rods").search(fe).group(1))]
+    end, length = next((b if a == node else a, d) for a, b, d in rods if node in (a, b))
+    gravity = [float(g) for g in re.findall(r"flGravity = ([-\d.]+)", _FE_LIST("m_NodeIntegrator").search(fe).group(1))]
+    poses = re.findall(r"\[\s*([-\d.]+), ([-\d.]+), ([-\d.]+), [-\d.]+,", _FE_LIST("m_InitPose").search(fe).group(1))
+    statics = int(re.search(r"m_nStaticNodes = (\d+)", fe).group(1))
+    to_gltf = lambda p: [round(float(v), 6) for v in meshes.SOURCE_TO_GLTF @ np.asarray(p) * meshes.INCH]
+    points = np.array([[float(v) for v in pose] for pose in poses])  # Source inches
+    return {"anchor": to_gltf(points[node]), "length": length, "gravity": gravity[end],
+            "hold": to_gltf(points[:statics].mean(axis=0)) if statics else to_gltf(points[node])}
+
+
 def stattrak_module(vpk, weapon, skeleton_glb, module_glbs, pairs):
     """The StatTrak module's primitives placed at the weapon's attachments, one copy per model
     variant: (primitive, call) pairs with role "stattrak". Empty when the weapon has none."""

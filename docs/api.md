@@ -70,6 +70,7 @@ engine.render();
 | `setView({ yaw, pitch, zoom })` | view relative to the default side view (degrees) |
 | `resize(width, height, pixelRatio)` | resizes the drawing buffer and redraws |
 | `render()` | draws a frame |
+| `animated()`, `tick(seconds)` | whether the item moves by itself (a liquid); the clock it moves with (`null`, the default, keeps it still): set it, then `render()`, each frame. `<skin-viewer>` does this while it is on screen |
 | `orbit` | `{ yaw, pitch, distance, target, fov }`, radians: change it, then `render()` |
 | `renderer.background` | clear color, premultiplied RGBA (transparent by default) |
 | `renderer.exposure`, `renderer.debug` | exposure; debug view 0 render, 1 albedo, 2 roughness, 3 metalness, 4 normals |
