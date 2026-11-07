@@ -40,9 +40,10 @@
     engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", progressive: false, preserveDrawingBuffer: true });
     const item = params.inspect
       ? itemFromInspect(decodeInspectLink(params.inspect), await engine.fetchJson("index.json"))
-      : params;
+      : { ...params, stickers: params.stickers ?? [] };
     const loaded = engine.item;
-    if (loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && !params.variant) await engine.setItem(item);
+    const sameCharms = JSON.stringify(loaded?.keychains ?? []) === JSON.stringify(item.keychains ?? []);
+    if (loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && !params.variant && sameCharms) await engine.setItem(item);
     else await engine.load({ ...item, variant: params.variant });
     engine.renderer.background = params.background;
     // the backdrop, also what glass shows behind it (csgo_simple_liquid)

@@ -4,7 +4,7 @@
  */
 
 const COUNT = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
-const LOCATIONS = { POSITION: 0, NORMAL: 1, TANGENT: 2, TEXCOORD_0: 3 };
+const LOCATIONS = { POSITION: 0, NORMAL: 1, TANGENT: 2, TEXCOORD_0: 3, TEXCOORD_1: 4 };
 
 export function parseGlb(buffer) {
   const view = new DataView(buffer);
@@ -70,6 +70,7 @@ export function uploadGlb(gl, buffer) {
       indexType: acc.componentType,
       material: material.name,
       role: material.extras?.role ?? "plain",
+      stickerUv: prim.attributes.TEXCOORD_1 !== undefined,  // where stickers are projected (csgo_weapon)
       bounds: { min: position.min, max: position.max },
       surface: { area, centroid: area > 0 ? centroid.map(v => v / area) : position.min.map((v, k) => (v + position.max[k]) / 2) },
     };

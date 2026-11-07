@@ -3,6 +3,7 @@
     assets/
       index.json            weapons and paints, with display names
       weapons/<name>.json   mesh and materials of each model variant
+      stickers/<id>.json    sticker and patch materials (stickers.py)
       paints/<name>.json    paint recipe
       meshes/<hash>.glb     compact meshes
       textures/<hash>-<size>.webp
@@ -19,7 +20,7 @@ import os
 import shutil
 import time
 
-from . import materials, meshes, vrf, weapons
+from . import materials, meshes, stickers, vrf, weapons
 from .catalog import Catalog
 from .paints import PaintReader
 from .textures import TextureStore
@@ -148,6 +149,8 @@ class Build:
                 "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
                 **({"view": weapons.view_of(w)} if weapons.view_of(w) else {}),
                 **({"liquidPendulum": pendulum} if (pendulum := self.liquid_pendulum(w, variants)) else {}),
+                **({"stickerSlots": slots} if w.kind == "weapon" and (slots := weapons.sticker_slots(self.vpk, w.model)) else {}),
+                **({"keychain": frames} if (frames := weapons.keychain_frames(self.vpk, w, weapons.glb_path(animated, w.model), variants)) else {}),
                 "models": models_out,
             }
         return out
@@ -193,8 +196,27 @@ class Build:
 
     # -- main -------------------------------------------------------------------------------
 
-    def run(self, weapon_names=None, paint_names=None):
+    def build_stickers(self, catalog, ids):
+        """Sticker kits (all when ids is "all"): their materials, then their textures."""
+        kits = catalog.sticker_kits if ids == "all" else {i: catalog.sticker_kits[i] for i in ids if i in catalog.sticker_kits}
+        self.log(f"{len(kits)} stickers")
+        self.load_materials([k.material for k in kits.values()], strict=False)
+        data = stickers.build(catalog, self.materials, ids=set(kits), log=self.log)
+        refs = self.texture_refs(data, set())
+        self.log(f"converting {len(refs)} sticker textures")
+        self.textures.convert(refs, log=self.log)
+        self.link_textures(data)
+        stickers.write(self.out, data)
+        return data
+
+    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False):
         start = time.time()
+        if only_stickers:
+            self.extract_text()
+            catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"))
+            self.build_stickers(catalog, sticker_ids or "all")
+            self.log(f"done in {time.time() - start:.0f}s")
+            return
         self.extract_text()
         catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"))
         paint_names = paint_names or sorted(catalog.paint_kits)
@@ -220,6 +242,8 @@ class Build:
                 with open(os.path.join(self.out, folder, f"{name}.json"), "w") as f:
                     json.dump(data, f, separators=(",", ":"))
         self.write_index(catalog, paints, weapon_data)
+        if sticker_ids:
+            self.build_stickers(catalog, sticker_ids)
         self.log(f"done in {time.time() - start:.0f}s")
 
     def write_index(self, catalog, paints, weapon_data):

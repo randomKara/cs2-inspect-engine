@@ -53,7 +53,7 @@
 </form>
 
 <script type="module">
-import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
+import { decodeInspectLink, encodeInspectLink, itemFromInspect } from "../core/inspect.js";
 
 const $ = id => document.getElementById(id);
 const viewer = $("viewer"), status = $("status");
@@ -74,7 +74,7 @@ const paintsFor = key => Object.entries(index.paints)
   .filter(([, p]) => p.weapons.includes(key))
   .sort(([, a], [, b]) => a.displayName.localeCompare(b.displayName));
 
-const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15 };
+const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null };
 
 // the game's scenes (its menu backgrounds), when the assets have them
 try {
@@ -111,18 +111,38 @@ function apply() {
   $("wear").value = $("wearRange").value = +state.wear.toFixed(4);
   viewer.removeAttribute("inspect");
   for (const k of ["weapon", "seed", "wear"]) viewer.setAttribute(k, state[k]);
+  // stickers and a charm come from an inspect link; while they are shown, the URL carries a link
+  // of the item as it is now (seed and wear included)
+  state.inspect = state.stickers.length || state.keychains.length ? encodeInspectLink({
+    defindex: index.weapons[state.weapon]?.defindex, paintIndex: index.paints[state.paint]?.index ?? 0,
+    paintSeed: state.seed, paintWear: state.wear, stickers: state.stickers, keychains: state.keychains }) : null;
+  for (const k of ["stickers", "keychains"]) {
+    if (state[k].length) viewer.setAttribute(k, JSON.stringify(state[k])); else viewer.removeAttribute(k);
+  }
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
   const q = new URLSearchParams({ weapon: state.weapon, ...(state.paint ? { paint: state.paint } : {}), seed: state.seed, ...(it?.kind === "charm" ? {} : { wear: state.wear }) });
-  history.replaceState(null, "", "?" + q);
+  history.replaceState(null, "", "?" + (state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q));
   const bg = $("bg").value;
   viewer.setAttribute("background", bg);
-  $("shot").href = "../v1/shot?" + q + "&width=1920&height=1080" + (bg === "transparent" ? "" : "&background=" + bg);
+  $("shot").href = "../v1/shot?" + (state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q) + "&width=1920&height=1080" + (bg === "transparent" ? "" : "&background=" + bg);
   status.className = ""; status.textContent = "Loading…";
 }
 
-// Start from the URL when it names an item.
+// Any change made by hand leaves the inspect link: its stickers and charm go with it.
+const leaveLink = () => Object.assign(state, { inspect: null, stickers: [], keychains: [] });
+
+/** Shows the item of an inspect link (stickers and charm included). */
+function fromLink(link) {
+  const item = itemFromInspect(decodeInspectLink(link), index);
+  Object.assign(state, { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear,
+    stickers: item.stickers ?? [], keychains: item.keychains ?? [], inspect: link });
+}
+
+// Start from the URL when it names an item or carries an inspect link.
 const url = new URLSearchParams(location.search);
-if (byKey.has(url.get("weapon"))) {
+if (url.get("inspect")) {
+  try { fromLink(url.get("inspect")); } catch { /* the default item */ }
+} else if (byKey.has(url.get("weapon"))) {
   state.weapon = url.get("weapon");
   state.paint = url.get("paint") || null;
   state.seed = Number(url.get("seed") ?? 0) || 0;
@@ -133,11 +153,12 @@ $("item").addEventListener("change", () => {
   const it = byLabel.get($("item").value.trim().toLowerCase());
   if (!it) { $("item").value = byKey.get(state.weapon)?.label ?? ""; return; }
   state.weapon = it.key;
+  leaveLink();
   if (it.kind === "charm") state.seed = Math.min(state.seed, 100000);
   else state.seed = Math.min(state.seed, 1000);
   apply();
 });
-$("paint").addEventListener("change", () => { state.paint = $("paint").value || null; apply(); });
+$("paint").addEventListener("change", () => { state.paint = $("paint").value || null; leaveLink(); apply(); });
 $("bg").addEventListener("change", apply);
 $("seed").addEventListener("change", () => {
   state.seed = Math.max(0, Math.min(Number($("seed").max), Math.round(Number($("seed").value) || 0)));
@@ -150,8 +171,7 @@ $("inspect").addEventListener("change", () => {
   const link = $("inspect").value.trim();
   if (!link) return;
   try {
-    const item = itemFromInspect(decodeInspectLink(link), index);
-    Object.assign(state, { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear });
+    fromLink(link);
     $("inspect").value = "";
     apply();
   } catch (e) {

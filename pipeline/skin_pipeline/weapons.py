@@ -6,10 +6,13 @@ import numpy as np
 import re
 
 from . import meshes, vrf
+from .meshes import VERTEX_ARRAYS
 
 # Values of the weapon's render material the engine uses. Everything else (stickers...) is dropped.
 RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask",
-                   "g_tGlitterNormal", "g_tSelfIllumMask")
+                   "g_tGlitterNormal", "g_tSelfIllumMask",
+                   # stickers (csgo_weapon F_STICKERS): where they may go and their wear, the scratches
+                   "g_tStickerWepInputs", "g_tStickerScratches")
 
 _MODEL_TOKENS = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"|m_boneName = \"([^\"]+)\"|(m_bones = )")
 
@@ -117,6 +120,47 @@ def stattrak_module(vpk, weapon, skeleton_glb, module_glbs, pairs):
     return out
 
 
+_STICKER_SLOT = re.compile(r'\{\s*Index = (\d+)\s*Mesh = "(\w+)".*?Offset = \[ ([-\d.e]+), ([-\d.e]+) \]\s*Scale = ([-\d.e]+)'
+                           r'\s*Rotation = ([-\d.e]+)', re.S)
+
+
+def sticker_slots(vpk, model):
+    """Sticker slots of a model, from its StickerMarkup keyvalues: {variant: [{slot, offset, scale,
+    rotation}]}. What an inspect link's sticker slot means on each mesh: slots beyond the four
+    default places (free placement) point to one of them, and only on some models (e.g. the
+    MAC-10's slot 4 is its slot 1 place; the AK-47 has none). Checked in the game, 2026-11-08."""
+    text = vrf.resource_blocks(vpk, model + "_c")
+    start = text.find("StickerMarkup =", text.find("m_keyValueText"))
+    if start < 0:
+        return {}
+    out = {}
+    for index, mesh, x, y, scale, rotation in _STICKER_SLOT.findall(text[start:]):
+        variant = "legacy" if "legacy" in mesh else "hd"
+        out.setdefault(variant, []).append({"slot": int(index), "offset": [float(x), float(y)],
+                                            "scale": float(scale), "rotation": float(rotation)})
+    return out
+
+
+def keychain_frames(vpk, weapon, skeleton_glb, variants):
+    """Where a charm hangs on each model variant: {variant: {"bone": 4x4 glTF world matrix of the
+    attachment's bone (row-major), "offset": inches, "rotation": quaternion}} from the model's
+    "keychain" attachment ("keychain_legacy" on the CS:GO-era mesh). An inspect link's keychain
+    offsets, when set, replace "offset" (same frame: the bone's, Source axes, inches; measured in
+    the game 2026-11-08). Empty for items without the attachment or posed by the pipeline."""
+    if weapon.kind != "weapon" or is_knife(weapon) or weapon.name in VIEWS or not skeleton_glb or not os.path.exists(skeleton_glb):
+        return {}
+    found = attachments(vpk, weapon.model)
+    bones = meshes.node_worlds(skeleton_glb)
+    out = {}
+    for variant in variants:
+        name = "keychain_legacy" if variant == "legacy" and "keychain_legacy" in found else "keychain"
+        if name in found and found[name][0] in bones:
+            bone, offset, rotation = found[name]
+            out[variant] = {"bone": [round(float(x), 6) for x in np.asarray(bones[bone]).reshape(-1)],
+                            "offset": offset, "rotation": rotation}
+    return out
+
+
 def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_glbs=None):
     """Splits a weapon model into variants ('hd', 'legacy') of parts.
 
@@ -168,7 +212,7 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
         if role == "stattrak":  # which way the counter faces (knives: engraved on one face of the blade)
             n = prim["normals"][np.unique(prim["indices"])].mean(axis=0)
             part["facing"] = [round(float(x), 3) for x in n / max(float(np.linalg.norm(n)), 1e-9)]
-        prim.update(material=material_path, role=role)
+        prim.update(material=material_path, role=role, sticker_uv=bool(material.features.get("F_STICKERS")))
         v = variants.setdefault(variant, {"primitives": [], "parts": []})
         v["primitives"].append(prim)
         v["parts"].append(part)
@@ -243,7 +287,7 @@ def _glove_parts(pairs, materials, bones):
         for side in ("L", "R"):
             mine = tris[side_of == side]
             if len(mine):
-                piece = {**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")}, "indices": mine.reshape(-1)}
+                piece = {**p, **{k: p[k].copy() for k in VERTEX_ARRAYS}, "indices": mine.reshape(-1)}
                 gloves[side].append(piece)
                 out.append((piece, call))
     meshes.stand_gloves(gloves, bones)

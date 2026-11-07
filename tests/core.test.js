@@ -178,11 +178,11 @@ test("inspect link: offline decoding of a masked link", () => {
   assert.equal(item.paintSeed, 1);
   assert.ok(item.paintWear > 0 && item.paintWear < 1);
   const index = { weapons: { weapon_knife_karambit: { defindex: 507 } }, paints: { aq_oiled: { index: 44 } } };
-  assert.deepEqual(itemFromInspect(item, index), { weapon: "weapon_knife_karambit", paint: "aq_oiled", seed: 1, wear: item.paintWear });
+  assert.deepEqual(itemFromInspect(item, index), { weapon: "weapon_knife_karambit", paint: "aq_oiled", seed: 1, wear: item.paintWear, stickers: [], keychains: [] });
 });
 
 test("inspect link: corrupted data is rejected", () => {
-  assert.throws(() => decodeInspectLink("0018FB03202C280630033894DC9EF40340014DECA131"), /checksum/);
+  assert.throws(() => decodeInspectLink("0018FB03202C280630033894DC9EF40340014DECA131", { strict: true }), /checksum/);
   assert.throws(() => decodeInspectLink("steam://rungame/730/1/+csgo_econ_action_preview S1A2D3"), /item data/);
 });
 
@@ -255,4 +255,16 @@ test("inspect links: StatTrak items carry their kill counter", () => {
   const check = ((sum & 0xffff) ^ ((raw.length - 1) * sum)) >>> 0;
   const hex = [...raw, check >>> 24, (check >>> 16) & 255, (check >>> 8) & 255, check & 255].map(b => b.toString(16).padStart(2, "0")).join("");
   assert.equal(itemFromInspect(decodeInspectLink(hex), index).stattrak, 67);
+});
+
+test("inspect links: stickers round-trip, slot 0 written (the game skips stickers without a slot)", () => {
+  const stickers = [{ slot: 0, stickerId: 38, wear: 0.5, rotation: 15, offsetX: -0.1, offsetY: 0.02 }, { slot: 3, stickerId: 202 }];
+  const link = encodeInspectLink({ defindex: 7, paintIndex: 44, paintSeed: 661, paintWear: 0.15, stickers });
+  const back = decodeInspectLink(link, { strict: true }).stickers;
+  assert.equal(back.length, 2);
+  assert.equal(back[0].slot, 0);
+  assert.equal(back[0].stickerId, 38);
+  assert.ok(Math.abs(back[0].offsetX + 0.1) < 1e-6 && back[0].rotation === 15);
+  assert.deepEqual(back[1], { slot: 3, stickerId: 202 });
+  assert.equal(encodeInspectLink({ defindex: 7, paintIndex: 44, paintSeed: 661, paintWear: 0.15, stickers: back }), link);
 });

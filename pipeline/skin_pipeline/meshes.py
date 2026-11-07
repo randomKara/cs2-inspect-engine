@@ -41,6 +41,11 @@ def accessor(doc, binary, index):
     return np.ascontiguousarray(rows).view(dtype).reshape(acc["count"], comps)
 
 
+# Per-vertex arrays of a primitive. uvs2: the second texture coordinates (TEXCOORD_1), where the
+# game projects stickers (csgo_weapon reads them as the sticker coordinates); zeros if absent.
+VERTEX_ARRAYS = ("positions", "normals", "tangents", "uvs", "uvs2")
+
+
 def model_primitives(path):
     """Reads every primitive of every mesh: [{mesh, positions, normals, tangents, uvs, indices, bones}].
 
@@ -62,6 +67,8 @@ def model_primitives(path):
                 "normals": accessor(doc, binary, a["NORMAL"]).astype(np.float32),
                 "tangents": accessor(doc, binary, a["TANGENT"]).astype(np.float32),
                 "uvs": accessor(doc, binary, a["TEXCOORD_0"]).astype(np.float32),
+                "uvs2": (accessor(doc, binary, a["TEXCOORD_1"]).astype(np.float32) if "TEXCOORD_1" in a
+                         else np.zeros((doc["accessors"][a["POSITION"]]["count"], 2), np.float32)),
                 "indices": accessor(doc, binary, prim["indices"]).reshape(-1).astype(np.uint32),
                 "bones": bones,
             })
@@ -256,7 +263,7 @@ def split_by_side(primitive, x=0.0):
     pieces = []
     for side in (-1.0, 1.0):
         keep = tris[np.sign(centre_x) == side]
-        arrays = {k: primitive[k].copy() for k in ("positions", "normals", "tangents", "uvs")}
+        arrays = {k: primitive[k].copy() for k in VERTEX_ARRAYS}
         pieces.append({**primitive, **arrays, "indices": keep.reshape(-1), "side": side})
     return pieces
 
@@ -369,7 +376,7 @@ def pose_knife(primitives, angle=90.0, mirror=False, gap=0.08, face=1.0, tip="fa
     turn = _rotation(1, 180.0)
     copies = []
     for p in primitives:
-        q = {**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")}}
+        q = {**p, **{k: p[k].copy() for k in VERTEX_ARRAYS}}
         _transform(q, turn, np.zeros(3, np.float32), np.array([width * (1 + gap), 0, 0], np.float32))
         copies.append(q)
     return primitives + copies
@@ -388,7 +395,7 @@ def pose_dagger_pair(primitives, gap=0.15):
         tris = p["indices"].reshape(-1, 3)
         bone_of = p["bones"][tris[:, 0]] if p["bones"] is not None else np.zeros(len(tris), int)
         for bone in np.unique(bone_of):
-            daggers.setdefault(int(bone), []).append({**p, **{k: p[k].copy() for k in ("positions", "normals", "tangents", "uvs")},
+            daggers.setdefault(int(bone), []).append({**p, **{k: p[k].copy() for k in VERTEX_ARRAYS},
                                                       "indices": tris[bone_of == bone].reshape(-1), "source": source})
     if attached and daggers:
         daggers[min(daggers)].extend(attached)
@@ -437,7 +444,7 @@ def write_glb(path, primitives):
         # Keep only the vertices the primitive draws (exported meshes share one vertex buffer).
         used, remapped = np.unique(p["indices"], return_inverse=True)
         p = {**p, "indices": remapped.astype(np.uint32),
-             **{k: p[k][used] for k in ("positions", "normals", "tangents", "uvs")}}
+             **{k: p[k][used] for k in VERTEX_ARRAYS}}
         n = len(p["positions"])
         # Vertex attributes must be 4-byte aligned: each 3-byte normal is padded to 4 bytes.
         normals = np.zeros((n, 4), np.int8)
@@ -448,6 +455,8 @@ def write_glb(path, primitives):
             "TANGENT": add(_snorm8(p["tangents"]), 34962, "VEC4", 5120, normalized=True),
             "TEXCOORD_0": add(p["uvs"], 34962, "VEC2", 5126),
         }
+        if p.get("sticker_uv"):  # parts that can carry stickers (csgo_weapon F_STICKERS)
+            attrs["TEXCOORD_1"] = add(p["uvs2"], 34962, "VEC2", 5126)
         idx = p["indices"].astype(np.uint16 if n < 65536 else np.uint32)
         indices = add(idx.reshape(-1, 1), 34963, "SCALAR", 5123 if idx.dtype == np.uint16 else 5125)
         materials.append({"name": p["material"], "extras": {"role": p["role"]}})

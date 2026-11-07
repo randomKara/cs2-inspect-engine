@@ -7,6 +7,8 @@
  * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low"),
  * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear),
  * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
+ * stickers and keychains (JSON lists, as decodeInspectLink returns them: [{ slot, stickerId, wear,
+ * rotation, offsetX, offsetY }], [{ stickerId, pattern, offsetX, offsetY, offsetZ }]; inspect links carry them),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, one of
  * the game's scenes (italy, dust2, mirage...; environments/index.json) or transparent (the
  * default: the page shows through). It can change at any time.
@@ -25,7 +27,9 @@ import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
 import { backgroundColors, backgroundCss } from "./backgrounds.js";
 
-const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak"];
+const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak", "stickers", "keychains"];
+
+const jsonList = text => { try { const v = JSON.parse(text ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
 
 class SkinViewer extends HTMLElement {
   static observedAttributes = ["assets", "quality", "background", ...ITEM_ATTRIBUTES];
@@ -87,6 +91,8 @@ class SkinViewer extends HTMLElement {
       wear: Number(this.getAttribute("wear") ?? 0),
       variant: this.getAttribute("variant") || undefined,
       stattrak: this.getAttribute("stattrak") ?? undefined,  // the counter value: shows the StatTrak module
+      stickers: jsonList(this.getAttribute("stickers")),
+      keychains: jsonList(this.getAttribute("keychains")),
     };
   }
 
@@ -136,7 +142,8 @@ class SkinViewer extends HTMLElement {
     const item = inspect ? itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")) : this.item;
     const start = performance.now();
     const loaded = this.engine.item;
-    const sameModel = loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant);
+    const sameModel = loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
+      && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? []);  // a charm is a model: a new load
     if (sameModel) {
       // Changes in quick succession (a slider being dragged) are painted as drafts; the last one
       // is painted again in full once they stop.

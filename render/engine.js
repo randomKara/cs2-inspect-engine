@@ -13,7 +13,7 @@ import { runRecipe } from "../core/recipe.js";
 import { readsSrgb, shaderUniforms, srgbToLinear, staticCombo, staticComboId } from "../core/shader-values.js";
 import { evaluate } from "../core/expression.js";
 import { Compositor } from "./composite.js";
-import { createContext, createHalfFloatTexture, createMipChainTexture, createSampler, createTexture, solidTexture } from "./gl.js";
+import { createContext, createHalfFloatTexture, createMipChainTexture, createSampler, createTexture, createTextureArray, solidTexture } from "./gl.js";
 import { uploadGlb } from "./glb.js";
 import { lookAt, multiply, perspective, vec3 } from "./math.js";
 import { LIQUID_DEFAULTS, LIQUID_SCALARS, WeaponRenderer } from "./weapon.js";
@@ -172,6 +172,100 @@ function colorAdjustments(target, dynamic = {}, seed = 0) {
   };
 }
 
+/**
+ * Stickers of an item, as inspect links carry them: [{ slot, stickerId (or id), wear, rotation
+ * (degrees), offsetX, offsetY }], at most five, drawn in this order.
+ */
+function stickerList(stickers) {
+  return (stickers ?? []).map(s => ({
+    slot: s.slot ?? 0, id: s.stickerId ?? s.id, wear: s.wear ?? 0, rotation: s.rotation ?? 0,
+    offsetX: s.offsetX ?? 0, offsetY: s.offsetY ?? 0,
+  })).filter(s => s.id).slice(0, 5);
+}
+
+const STICKER_FLAGS = [["g_bAutomaticPBRColorFitting", 1], ["g_bLegacyTintMultiply", 2], ["g_bMetallic", 4],
+  ["g_bHolographic", 8], ["g_bPaperBacking", 16], ["g_bPreserveRoughness", 32], ["g_bGlitter", 64], ["g_bSelfIllum", 128],
+  ["g_bClampSpectrumV", 256]];
+
+/**
+ * The sticker uniforms of a csgo_weapon part (render/weapon.js) for an item's stickers.
+ *
+ * Placement, as measured in the game (2026-11-08, golden captures): a sticker goes to its slot's
+ * place on the model (weapons/<name>.json "stickerSlots": the model's StickerMarkup, per mesh;
+ * else the material's g_vSticker<slot>Offset, Scale, Rotation), moved by the link's offsets in
+ * the same units (projection coordinates: TEXCOORD_1 - 0.5). A slot the model does not list is
+ * not shown, as in the game. The link's scale has no visible effect. Rotation: degrees, added
+ * to the slot's own (turns).
+ */
+function stickerUniforms(target, stickers, data, slots) {
+  const first = (v, d = 0) => (Array.isArray(v) ? v[0] : v) ?? d;
+  const pair = v => (Array.isArray(v) ? [v[0] ?? 0, v[1] ?? 0] : [0, 0]);
+  const placeOf = slot => {
+    if (slots) {
+      const s = slots.find(e => e.slot === slot);
+      return s ? { offset: s.offset, scale: s.scale, rotation: s.rotation } : null;
+    }
+    const scale = pair(target[`g_vSticker${slot}Scale`])[0];
+    return scale ? { offset: pair(target[`g_vSticker${slot}Offset`]), scale, rotation: first(target[`g_flSticker${slot}Rotation`]) } : null;
+  };
+  const place = [], wear = [], look = [], tint = [], flags = [];
+  stickers.forEach((s, i) => {
+    const p = placeOf(s.slot);
+    place.push(...(p ? [p.offset[0] + s.offsetX, p.offset[1] + s.offsetY, p.scale, p.rotation + s.rotation / 360] : [0, 0, 0, 0]));
+    const v = data[i]?.values ?? {};
+    const bias = Array.isArray(v.g_vWearBias) ? v.g_vWearBias : [1, 1];
+    wear.push(s.wear, bias[0], bias[1], first(v.g_fWearScratches, 1));
+    // g_flTintSaturate: the shader's uniform is 1 - the material's value (its Expression(1-this))
+    look.push(first(v.g_flColorBoost, 1), first(v.g_flSfxColorBoost, 1), 1 - first(v.g_flTintSaturate, 1), first(v.g_flGlitterScale, 1));
+    tint.push(...(Array.isArray(v.g_vColorTint) ? v.g_vColorTint.slice(0, 3).map(srgbToLinear) : [1, 1, 1]));
+    flags.push(STICKER_FLAGS.reduce((f, [name, bit]) => (first(v[name]) ? f | bit : f), 0));
+  });
+  while (place.length < 20) place.push(0, 0, 0, 0);
+  while (wear.length < 20) wear.push(0, 0, 0, 0);
+  while (look.length < 20) look.push(0, 0, 0, 0);
+  while (tint.length < 15) tint.push(1, 1, 1);
+  while (flags.length < 5) flags.push(0);
+  return { count: stickers.length, place: new Float32Array(place), wear: new Float32Array(wear), look: new Float32Array(look),
+    tint: new Float32Array(tint), flags: new Int32Array(flags) };
+}
+
+/** 4x4 product of row-major matrices (arrays of 16). */
+function mul4(a, b) {
+  const out = new Array(16).fill(0);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) out[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+  return out;
+}
+
+/** Row-major 4x4 of a translation and a quaternion (x, y, z, w). */
+function trs([tx, ty, tz], [x, y, z, w]) {
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), tx,
+    2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), ty,
+    2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), tz,
+    0, 0, 0, 1,
+  ];
+}
+
+const INCH = 0.0254;
+// glTF axes of an attached model back to Source axes (pipeline meshes.attach): the transpose of
+// Source -> glTF (x -> z, y -> x, z -> y)
+const TO_SOURCE = [0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1];
+
+/**
+ * Where a charm hangs (the column-major model matrix of its mesh). An inspect link's keychain
+ * offsets are a point in the weapon model's own frame (Source axes: x forward, y left, z up;
+ * inches), measured in the game (2026-11-08: AK-47 points along x and z, an M4A4 whose bones sit
+ * 12 inches up); the charm hangs from it as modelled (ring at its origin). Without offsets, the
+ * model's "keychain" attachment (weapons/<name>.json "keychain": its bone, offset, rotation).
+ */
+function charmMatrix(frame, keychain) {
+  const offset = [keychain.offsetX ?? 0, keychain.offsetY ?? 0, keychain.offsetZ ?? 0];
+  const m = offset.some(v => v)
+    ? trs([offset[1] * INCH, offset[2] * INCH, offset[0] * INCH], [0, 0, 0, 1])  // Source -> glTF axes
+    : mul4(mul4(frame.bone, trs(frame.offset.map(v => v * INCH), frame.rotation)), TO_SOURCE);
+  return new Float32Array([0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c])));
+}
+
 const MAX_ZOOM = 12;
 
 export class SkinEngine {
@@ -210,7 +304,10 @@ export class SkinEngine {
     this.defaults = {
       white: solidTexture(this.gl, [1, 1, 1, 1]),
       normal: solidTexture(this.gl, [0.5, 0.5, 0, 1]),
+      black: solidTexture(this.gl, [0, 0, 0, 1]),
+      clear: solidTexture(this.gl, [0, 0, 0, 0], true),
     };
+    this.stickerSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.orbit = { yaw: 0, pitch: 0, distance: 1, target: [0, 0, 0], fov: 0.5 };
     this.item = null;
@@ -271,7 +368,7 @@ export class SkinEngine {
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
    */
-  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak }) {
+  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains }) {
     const [weaponData, paintData] = await Promise.all([
       this.fetchJson(`weapons/${weapon}.json`),
       paint ? this.fetchJson(`paints/${paint}.json`) : null,
@@ -282,14 +379,35 @@ export class SkinEngine {
     const primitives = await this.mesh(model.mesh);
 
     const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
+    parts.push(...await this.charmParts(weaponData, chosen, keychains));
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
     this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
+      stickers: stickerList(stickers), keychains: keychains ?? [],
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
-    await this.prepare();
+    await Promise.all([this.prepare(), this.prepareStickers()]);
     if (first) this.frame();
     this.render();
     if (this.quality !== this.targetQuality) this.upgrade();
     return this.item;
+  }
+
+  /**
+   * The parts of a charm hanging on the weapon (an inspect link's keychains[0]): the charm's own
+   * model, placed by charmMatrix, painted with its pattern. Not counted when framing the view.
+   */
+  async charmParts(weaponData, variant, keychains) {
+    const keychain = keychains?.[0];
+    const frame = weaponData.keychain?.[variant] ?? weaponData.keychain?.hd;
+    if (!keychain?.stickerId || !frame) return [];
+    const index = await this.fetchJson("index.json");
+    const name = Object.entries(index.weapons).find(([, w]) => w.charmId === keychain.stickerId)?.[0];
+    if (!name) return [];
+    const charm = await this.fetchJson(`weapons/${name}.json`);
+    const model = charm.models.hd ?? Object.values(charm.models)[0];
+    const primitives = await this.mesh(model.mesh);
+    const matrix = charmMatrix(frame, keychain);
+    return model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, model: matrix,
+      seed: keychain.pattern ?? 0, attached: true }));
   }
 
   /**
@@ -372,14 +490,61 @@ export class SkinEngine {
    * draft: paints at a lower resolution (a quarter of the GPU work), for changes made while
    * dragging a slider; the last change is then repainted without it.
    */
-  async setItem({ seed, wear, stattrak } = {}, { draft = false } = {}) {
+  async setItem({ seed, wear, stattrak, stickers } = {}, { draft = false } = {}) {
     if (!this.item) return;
     this.draft = draft;
     if (seed !== undefined) this.item.seed = seed;
     if (wear !== undefined) this.item.wear = wear;
     this.item.stattrak = statTrakValue(stattrak);
+    if (stickers !== undefined) {
+      this.item.stickers = stickerList(stickers);
+      await this.prepareStickers();
+      if (seed === undefined && wear === undefined) { this.render(); return; }
+    }
     await this.prepare();
     this.render();
+  }
+
+  /**
+   * The item's stickers: their materials (stickers/<id>.json), their textures as layers of
+   * texture arrays (one layer per sticker, render/weapon.js), and each csgo_weapon part's values.
+   */
+  async prepareStickers() {
+    const item = this.item;
+    const stickers = item.stickers;
+    if (!stickers.length) {
+      this.renderer.stickers = null;
+      for (const part of item.parts) part.stickers = null;
+      return;
+    }
+    const data = await Promise.all(stickers.map(s => this.fetchJson(`stickers/${s.id}.json`).catch(() => null)));
+    const key = stickers.map(s => s.id).join(",") + ":" + this.quality;
+    const arrays = await this.cached(`stickers:${key}`, async () => {
+      const load = async (name, srgb, fallback) => Promise.all(data.map(async d => (await this.texture(d?.values?.[name], srgb)) ?? fallback));
+      const [color, nr, sfx, spectrum, glitter] = await Promise.all([
+        load("g_tColor", true, this.defaults.clear), load("g_tNormalRoughness", false, this.defaults.normal),
+        load("g_tSfxMask", false, this.defaults.black), load("g_tHoloSpectrum", true, this.defaults.white),
+        load("g_tGlitterNormal", false, this.defaults.normal),
+      ]);
+      const gl = this.gl;
+      return {
+        color: createTextureArray(gl, color, { srgb: true }), nr: createTextureArray(gl, nr),
+        sfx: createTextureArray(gl, sfx), spectrum: createTextureArray(gl, spectrum, { srgb: true }),
+        glitter: createTextureArray(gl, glitter),
+      };
+    });
+    if (item !== this.item) return;
+    let scratches = null;
+    await Promise.all(item.parts.map(async part => {
+      const target = part.info.target ?? {};
+      if (!target.F_STICKERS || !part.primitive.stickerUv) { part.stickers = null; return; }
+      const [inputs, scratch] = await Promise.all([this.texture(target.g_tStickerWepInputs, false),
+        this.texture(target.g_tStickerScratches, false)]);
+      scratches ??= scratch;
+      const slots = item.weaponData.stickerSlots?.[item.variant] ?? null;
+      part.stickers = inputs ? { ...stickerUniforms(target, stickers, data, slots), inputs } : null;
+    }));
+    this.renderer.stickers = { arrays, scratches: scratches ?? this.defaults.white, sampler: this.stickerSampler, count: stickers.length };
   }
 
   /** Runs the paint recipe of each part and the composite passes. */
@@ -413,7 +578,7 @@ export class SkinEngine {
         part.roughMetalSrgb = false;
         const shader = part.info.shader ?? "";
         part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3 : 0;
-        part.adjustments = colorAdjustments(target, part.info.dynamic, seed);
+        part.adjustments = colorAdjustments(target, part.info.dynamic, part.seed ?? seed);
         part.liquidValues = part.layout === 3 ? liquidValues(target, part.info.dynamic) : null;  // per view, in render()
         part.pearlescentScale = part.adjustments.pearlescentScale;
         part.iridescence = part.adjustments.iridescence;
@@ -484,7 +649,7 @@ export class SkinEngine {
    * lying down and knives standing up; both end up horizontal.
    */
   frame() {
-    const bounds = this.item.parts.reduce((b, p) => ({
+    const bounds = this.item.parts.filter(p => !p.attached).reduce((b, p) => ({
       min: b.min.map((v, i) => Math.min(v, p.primitive.bounds.min[i])),
       max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
     }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
@@ -503,7 +668,7 @@ export class SkinEngine {
     }
     // The item turns round the centre of its surface, which never moves: a point on the item
     // (the bounding box centre can be in the air, beside a pistol's grip).
-    const shown = this.item.parts.filter(p => p.info.role !== "stattrak" || this.item.stattrak !== null);
+    const shown = this.item.parts.filter(p => !p.attached && (p.info.role !== "stattrak" || this.item.stattrak !== null));
     const area = shown.reduce((sum, p) => sum + p.primitive.surface.area, 0);
     const pivot = area > 0
       ? shown.reduce((c, p) => vec3.add(c, vec3.scale(p.primitive.surface.centroid, p.primitive.surface.area / area)), [0, 0, 0])
@@ -666,7 +831,7 @@ export class SkinEngine {
       const up = pendulum.up(bone);
       boneUp = vec3.add(vec3.add(vec3.scale(view.right, up[0]), vec3.scale(view.up, up[1])), vec3.scale(view.forward, up[2]));
     }
-    for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(this.item.seed, view, boneUp);
+    for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(p.seed ?? this.item.seed, view, boneUp);
     this.renderer.time = this.clock ?? 0;
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }

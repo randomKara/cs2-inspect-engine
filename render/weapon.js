@@ -18,17 +18,21 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aTangent;
 layout(location = 3) in vec2 aUv;
+layout(location = 4) in vec2 aUv2;   // sticker projection coordinates (TEXCOORD_1)
 uniform mat4 uViewProjection;
+uniform mat4 uModel;        // an attached model (a charm on its weapon): its place; identity otherwise
 uniform int uStatTrak;      // StatTrak display: the counter value (-1: not a display)
 uniform float uZBias;       // csgo_weapon g_flZBias: drawn slightly in front (the display on its module)
 out vec3 vPosition;
 out vec3 vNormal;
 out vec4 vTangent;
 out vec2 vUv;
+out vec2 vUv2;
 void main() {
-  vPosition = aPosition;
-  vNormal = aNormal;
-  vTangent = aTangent;
+  vPosition = (uModel * vec4(aPosition, 1.0)).xyz;
+  vUv2 = aUv2;
+  vNormal = mat3(uModel) * aNormal;
+  vTangent = vec4(mat3(uModel) * aTangent.xyz, aTangent.w);
   vUv = aUv;
   // The StatTrak display, as the game's vertex shader: vertices with v < 0 belong to digit k
   // (u's integer part - 1); the digit's u moves to its cell of the atlas (0: blank, 1 + d: digit d),
@@ -41,7 +45,7 @@ void main() {
     float cell = (q != 0 || digit == 5) ? 1.0 + float(q - (q / 10) * 10) : 0.0;
     vUv.x = aUv.x - k * 0.0625 + cell * 0.0625;
   }
-  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  gl_Position = uViewProjection * vec4(vPosition, 1.0);
   gl_Position.z += uZBias * 0.01 * gl_Position.w;  // negative: towards the camera, as in the game
 }
 `;
@@ -80,6 +84,7 @@ in vec3 vPosition;
 in vec3 vNormal;
 in vec4 vTangent;
 in vec2 vUv;
+in vec2 vUv2;
 out vec4 outColor;
 
 uniform sampler2D tAlbedo;     // linear color (sRGB texture)
@@ -313,6 +318,43 @@ vec3 liquidBehind(vec3 d, float roughness) {
   return srgbToLinear(g) / uExposure;
 }
 
+// Stickers (csgo_weapon F_STICKERS), ported from the game's pixel shader (decompiled; the peel
+// animation, the editor's highlights and the edge parallax left out). Up to five, drawn in order,
+// each over the previous ones. Their textures are layers of arrays (one layer per sticker).
+uniform int uStickerCount;
+uniform sampler2D tStickerInputs;           // g_tStickerWepInputs: r where stickers may go, g cavity
+uniform sampler2D tStickerScratches;        // g_tStickerScratches (r)
+uniform mediump sampler2DArray tStickerColor;    // g_tSticker: color (sRGB), alpha = coverage and wear order
+uniform mediump sampler2DArray tStickerNR;       // g_tNormalRoughness: rg normal, b roughness, a self-illum
+uniform mediump sampler2DArray tStickerSfx;      // g_tSfxMask: rgb holo mask (amount, spectrum u, v), a glitter mask
+uniform mediump sampler2DArray tStickerSpectrum; // g_tHoloSpectrum (sRGB)
+uniform mediump sampler2DArray tStickerGlitter;  // g_tGlitterNormal: rg flake normal, a mask
+uniform vec4 uStickerPlace[5];   // offset (projection units), scale, rotation (turns)
+uniform vec4 uStickerWear[5];    // wear, wear bias x, y, wear scratches
+uniform vec4 uStickerLook[5];    // color boost, sfx color boost, tint saturate, glitter scale
+uniform vec3 uStickerTint[5];    // g_vColorTint (linear)
+uniform int uStickerFlags[5];    // 1 PBR fitting, 2 legacy tint, 4 metallic, 8 holographic, 16 paper backing,
+                                 // 32 preserve roughness, 64 glitter, 128 self-illum, 256 clamp spectrum v
+const vec3 ALBEDO_LEVELS = vec3(0.045, 0.736966, 0.85);         // the shader's g_vAlbedoLevels
+const vec3 METALLIC_LEVELS = vec3(0.45, 0.736966, 0.92);        // g_vMetallicAlbedoLevels
+const vec3 DARK_METALLIC_LEVELS = vec3(0.1, 0.736966, 0.92);    // g_vDarkMetallicAlbedoLevels
+const vec3 HOLO_LEVELS = vec3(0.05, 0.621497, 0.85);            // g_vHoloAlbedoLevels
+
+// The game's "automatic PBR color fitting": a color brought into a plausible albedo range.
+// n: the color's direction (normalized * 1.06), lum: its luminance, peak: its brightest channel,
+// x0: the floor level, levels: (floor, curve, ceiling), boost: the color boost.
+vec3 pbrFit(vec3 color, float lum, float peak, float x0, vec3 levels, float boost) {
+  vec3 n = normalize(max(vec3(0.0003), color)) * 1.06;
+  vec3 v = max(n * x0 * 1.732 / length(n) / dot(n, LUMA), n * mix(levels.x, levels.z, clamp(pow(peak * boost, levels.y), 0.0, 1.0)));
+  return mix(vec3(x0), mix(v, min(vec3(levels.z), v + vec3(lum)), max(0.0, boost - 1.0) * 0.015873017),
+             pow(smoothstep(0.0003, x0, lum), 0.5));
+}
+
+vec3 decodeStickerNormal(vec2 e) {
+  float a = e.x + e.y - 1.0039216, b = e.x - e.y;
+  return normalize(vec3(a, b, 1.0 - abs(a) - abs(b)));
+}
+
 void main() {
   vec4 albedoTexel = texture(tAlbedo, vUv);
   if (uAlphaTest > 0.0 && albedoTexel.a < uAlphaTest) discard;
@@ -349,6 +391,7 @@ void main() {
   // Glitter (csgo_weapon F_GLITTER), ported from the game's shader: flakes from a normal texture,
   // masked by the metalness map's blue channel, a rainbow sparkle added to the diffuse light.
   vec3 sparkle = vec3(0.0);
+  vec3 stickerLight = vec3(0.0);  // stickers' self-illumination
   float glitterMask = uGlitter.x > 0.0 ? rm.b : 0.0;
   float strength = glitterMask * min(1.0, uGlitter.x);
   if (strength > 0.0) {
@@ -375,8 +418,123 @@ void main() {
     albedo *= mix(1.0 + k * 2.5, 1.0, smoothstep(0.0, 0.8, dot(albedo, LUMA)));
     metalness = max(metalness, k * 0.5 * strength);
   }
+  float underSticker = 0.0;  // how much stickers cover: no iridescence there
+  if (uStickerCount > 0) {
+    vec4 inputs = texture(tStickerInputs, vUv);
+    float allowed = inputs.r;
+    vec3 ntBlur = decodeNormal(textureLod(tNormal, vUv, 3.0).rg);  // the weapon's normal, blurred, under the sticker
+    float occBlur = textureLod(tOcclusion, vUv, 3.0).r;
+    for (int i = 0; i < 5; i++) {
+      if (i >= uStickerCount || allowed <= 0.0) break;
+      vec4 place = uStickerPlace[i];
+      if (place.z == 0.0) continue;
+      vec2 d = ((vUv2 - 0.5) - place.xy) * abs(place.z);
+      float angle = place.w * 6.2831802, cs = cos(angle), sn = sin(angle);
+      vec2 suv = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + 0.5;
+      if (clamp(suv, 0.0, 1.0) != suv) continue;
+      vec3 layer = vec3(suv, float(i));
+      vec4 col = texture(tStickerColor, layer, -1.0);
+      float rawAlpha = col.a;
+      float coverage = clamp(rawAlpha * 12.75, 0.0, 1.0) * allowed;
+      if (coverage <= 0.0) continue;
+      int flags = uStickerFlags[i];
+      bool fitting = (flags & 1) != 0, legacyTint = (flags & 2) != 0, metallic = (flags & 4) != 0;
+      bool holo = (flags & 8) != 0, paper = (flags & 16) != 0, preserveRough = (flags & 32) != 0;
+      bool glitter = (flags & 64) != 0, selfIllum = (flags & 128) != 0, clampV = (flags & 256) != 0;
+      vec4 wearV = uStickerWear[i], look = uStickerLook[i];
+      vec3 tint = uStickerTint[i];
+      vec4 nr = texture(tStickerNR, layer, -1.0);
+      vec3 sn3 = decodeStickerNormal(nr.xy);
+      vec3 sNormal = normalize(ntBlur + sn3 * coverage * 2.0);
+      float sOcclusion = min(pow(occBlur, 0.75), coverage * 0.5 + 0.5);
+      float sRough = nr.z;
+      float sMetal = metallic ? 1.0 : 0.0;
+      vec3 sSparkle = vec3(0.0);
+      if (glitter) {
+        vec4 sfxG = texture(tStickerSfx, layer, -1.0);
+        float gMask = 1.0 - sfxG.a;
+        if (gMask > 0.0) {
+          vec2 guv = suv * look.w * 1.75;
+          vec4 flake = texture(tStickerGlitter, vec3(guv, float(i)));
+          vec3 fn = decodeStickerNormal(flake.xy);
+          vec3 w = fn * fn.z;
+          vec3 fN = normalize(t * w.x + b * w.y + ng * w.z);
+          vec3 sv = sin(reflect(-v, fN) * 12.0);
+          vec3 above = max(vec3(0.0), sv - 0.99) * 100.0;
+          vec3 rainbow = vec3(pow(dot(clamp(-sv, 0.0, 1.0), LUMA), 4.0)) + vec3(dot(clamp(vec3(0.15) - sv, 0.0, 1.0), LUMA) * 0.25)
+            + (above + pow(above.yzx, vec3(4.0))) * 3.0;
+          vec3 base = fitting ? pbrFit(col.rgb, dot(clamp(col.rgb, 0.0, 1.0), LUMA), max(col.r, max(col.g, col.b)), ALBEDO_LEVELS.x, ALBEDO_LEVELS, 1.0) : col.rgb;
+          sSparkle = rainbow * flake.w * base * look.y * gMask;
+          sMetal = max(sMetal, gMask * 0.5);
+        }
+      }
+      vec3 c = col.rgb;
+      if (fitting) {
+        vec3 tintM = mix(vec3(1.0), tint, sMetal);
+        float sat = look.z * sMetal;
+        float x0 = mix(ALBEDO_LEVELS.x, DARK_METALLIC_LEVELS.x, sMetal);
+        if (legacyTint) {
+          vec3 c1 = clamp(mix(c, vec3(dot(c, LUMA)), sat) * tintM, 0.0, 1.0);
+          float lum = dot(clamp(c1 * look.x, 0.0, 1.0), LUMA);
+          vec3 levels = mix(ALBEDO_LEVELS, mix(METALLIC_LEVELS, DARK_METALLIC_LEVELS, smoothstep(0.55, 0.0156, lum)), sMetal);
+          c = pbrFit(c1, lum, max(c1.r, max(c1.g, c1.b)), x0, levels, look.x);
+        } else {
+          float lum = dot(clamp(c * look.x, 0.0, 1.0), LUMA);
+          vec3 levels = mix(ALBEDO_LEVELS, mix(METALLIC_LEVELS, DARK_METALLIC_LEVELS, smoothstep(0.55, 0.0156, lum)), sMetal);
+          c = pbrFit(mix(tintM * c, tintM, sat), lum, max(c.r, max(c.g, c.b)), x0, levels, look.x);
+        }
+      } else if (metallic) {
+        c = mix(c, vec3(dot(c, LUMA)), look.z) * tint * (legacyTint ? look.x : 1.0);
+      }
+      vec3 sEmissive = selfIllum ? c * nr.w * 2.0 : vec3(0.0);
+      if (holo) {
+        vec3 hm = texture(tStickerSfx, layer, -1.0).rgb;
+        if (hm.x > 0.0) {
+          vec2 huv = vec2(hm.y + dot(v, ng) + dot(v, uLightAxis[0]), hm.z);
+          if (clampV) {
+            float h = float(textureSize(tStickerSpectrum, 0).y);
+            huv.y = clamp(huv.y, 0.5 / h, 1.0 - 0.5 / h);
+          }
+          vec3 spec = texture(tStickerSpectrum, vec3(huv, float(i)), -1.0).rgb;
+          float lum = dot(clamp(spec * look.y, 0.0, 1.0), LUMA);
+          c = mix(c, pbrFit(spec, lum, max(spec.r, max(spec.g, spec.b)), HOLO_LEVELS.x, HOLO_LEVELS, look.y), hm.x);
+          sMetal *= 1.0 - hm.x;
+        }
+      }
+      float alpha = coverage;
+      if (wearV.x > 0.0) {
+        float wear = wearV.x;
+        vec2 bias = wearV.yz;
+        float scratch = 1.0 - min(wearV.w, texture(tStickerScratches, suv).r);
+        float scratchW = mix(scratch, scratch * 0.5, wear);
+        float local = clamp(mix(wear, wear + 2.0 * (inputs.g - 0.5) * smoothstep(1.0, 0.85, wear), wear), 0.0, 1.0);
+        float edge = paper ? 0.5 : ((bias.y * (bias.y > 0.0 ? 0.5 : 0.25)) + 0.5) * 0.5;
+        float order = clamp(local - pow(clamp((rawAlpha - 0.078431375) * 1.0851064, 0.0, 1.0), bias.x * bias.x), 0.0, 1.0);
+        if (paper) {
+          float k = clamp(order * 2.0, 0.0, 1.0) + bias.y * local;
+          c = mix(vec3(mix(0.7, 0.2 + 0.4 * scratchW, local)), c, smoothstep(k, k + 0.1, scratchW));
+        }
+        float cut = clamp(order * (1.0 + edge) - edge, 0.0, 1.0);
+        if (!(metallic || preserveRough)) sRough = mix(sRough, 0.8, step(scratchW, smoothstep(0.0, 0.35, local)));
+        c = mix(c, c * scratchW, local * 0.3);
+        alpha *= smoothstep(cut, cut + 0.1, scratchW);
+      }
+      alpha *= coverage;  // the game multiplies the coverage in twice (its mip fade, then the color's alpha)
+      albedo = mix(albedo, clamp(c, 0.0, 1.0), alpha);
+      roughness = mix(roughness, clamp(sRough, 0.03, 1.0), alpha);
+      metalness = mix(metalness, sMetal, alpha);
+      nt = normalize(mix(nt, sNormal, alpha));
+      occlusion = mix(occlusion, sOcclusion, alpha);
+      sparkle += sSparkle * alpha;
+      stickerLight += sEmissive * alpha;
+      underSticker = max(underSticker, alpha);
+    }
+    vec3 ngFront = gl_FrontFacing ? ng : -ng;  // ng was turned to the viewer above; n is built as then
+    n = normalize(t * nt.x + b * nt.y + ngFront * nt.z);
+    if (!gl_FrontFacing) n = -n;
+  }
   vec3 f0 = mix(vec3(0.04), albedo, metalness);
-  if (uIridescence.x > 0.0) f0 = iridescent(f0, ng, v, uLightAxis[0], rm.b);
+  if (uIridescence.x > 0.0) f0 = iridescent(f0, ng, v, uLightAxis[0], rm.b * (1.0 - underSticker));
   // Cloth (csgo_character): where cloth is set, the specular color becomes sqrt(albedo) * sheen
   // scale and the lobe a cloth one (below) instead of GGX.
   vec3 sheenColor = clamp(sqrt(albedo) * uSheenScale, 0.0, 1.0);
@@ -402,6 +560,7 @@ void main() {
   color += (diffuseColor + sparkle) * diffuseLight;
   color *= mix(1.0, occlusion, 0.8);
   if (uSelfIllum > 0.0) color += albedo * texture(tSelfIllum, vUv).r * uSelfIllum;
+  color += stickerLight;
 
   // csgo_simple_liquid, ported from the game's pixel shader (decompiled; rain and the map's own
   // lights left out). Same math, in glTF axes with lengths in inches; the map's cube map is the
@@ -622,6 +781,8 @@ void main() {
 }
 `;
 
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
 export class WeaponRenderer {
   constructor(gl) {
     this.gl = gl;
@@ -709,6 +870,22 @@ export class WeaponRenderer {
 
     const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5, tSelfIllum: 6 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
+    // stickers: units 8-14 (samplers of different types may not share a unit, even unused)
+    const stickerUnits = { tStickerInputs: 8, tStickerScratches: 9, tStickerColor: 10, tStickerNR: 11, tStickerSfx: 12,
+      tStickerSpectrum: 13, tStickerGlitter: 14 };
+    for (const [name, unit] of Object.entries(stickerUnits)) if (uniforms[name]) gl.uniform1i(uniforms[name].location, unit);
+    const st = this.stickers;  // { arrays: {color, nr, sfx, spectrum, glitter}, scratches, sampler, count }
+    if (st) {
+      for (const [name, key] of [["tStickerColor", "color"], ["tStickerNR", "nr"], ["tStickerSfx", "sfx"],
+        ["tStickerSpectrum", "spectrum"], ["tStickerGlitter", "glitter"]]) {
+        gl.activeTexture(gl.TEXTURE0 + stickerUnits[name]);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, st.arrays[key]);
+        gl.bindSampler(stickerUnits[name], st.sampler);
+      }
+      gl.activeTexture(gl.TEXTURE9);
+      gl.bindTexture(gl.TEXTURE_2D, st.scratches);
+      gl.bindSampler(9, st.sampler);
+    }
 
     const drawPart = part => {
       const t = part.textures;
@@ -735,15 +912,28 @@ export class WeaponRenderer {
         for (const [name, value] of Object.entries(liquid.vectors)) setUniform(gl, uniforms[name], value);
       }
       setUniform(gl, uniforms.uZBias, part.zBias ?? 0);
+      gl.uniformMatrix4fv(uniforms.uModel.location, false, part.model ?? IDENTITY);
       setUniform(gl, uniforms.uSelfIllum, part.selfIllum ?? 0);
       setUniform(gl, uniforms.uAlphaTest, part.alphaTest ?? 0);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
+      const ps = st && part.stickers;  // this part's sticker uniforms (engine.js stickerUniforms)
+      setUniform(gl, uniforms.uStickerCount, ps ? ps.count : 0);
+      if (ps) {
+        gl.activeTexture(gl.TEXTURE8);
+        gl.bindTexture(gl.TEXTURE_2D, ps.inputs);
+        gl.bindSampler(8, part.sampler);
+        gl.uniform4fv(uniforms["uStickerPlace[0]"]?.location ?? uniforms.uStickerPlace.location, ps.place);
+        gl.uniform4fv(uniforms.uStickerWear.location, ps.wear);
+        gl.uniform4fv(uniforms.uStickerLook.location, ps.look);
+        gl.uniform3fv(uniforms.uStickerTint.location, ps.tint);
+        gl.uniform1iv(uniforms.uStickerFlags.location, ps.flags);
+      }
       gl.bindVertexArray(part.primitive.vao);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     };
     for (const part of parts) drawPart(part);
     gl.bindVertexArray(null);
-    for (let unit = 0; unit < 7; unit++) gl.bindSampler(unit, null);
+    for (let unit = 0; unit < 15; unit++) gl.bindSampler(unit, null);
   }
 }

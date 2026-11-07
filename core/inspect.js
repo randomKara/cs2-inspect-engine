@@ -101,8 +101,13 @@ export function inspectPayload(link) {
 /**
  * Decodes an inspect link. Returns the item fields (defindex, paintIndex, paintSeed,
  * paintWear, stickers, keychains...) or throws if the link carries no item data.
+ *
+ * A third of the links seen in the wild (2026-11, links handed out by markets) carry a checksum
+ * that is not the game's, around a well-formed message: the same message under two key bytes
+ * with two different checksums. Those links are decoded all the same (the game shows them);
+ * strict: true rejects them.
  */
-export function decodeInspectLink(link) {
+export function decodeInspectLink(link, { strict = false } = {}) {
   const hex = inspectPayload(link);
   if (!hex) throw new Error("this inspect link does not carry item data (S…A…D… links need the game coordinator)");
   const raw = Uint8Array.from(hex.match(/../g), h => parseInt(h, 16));
@@ -110,8 +115,11 @@ export function decodeInspectLink(link) {
   const bytes = raw.map(b => b ^ key);
   const message = bytes.subarray(1, bytes.length - 4);
   const stored = new DataView(bytes.buffer, bytes.length - 4, 4).getUint32(0, false);
-  if (checksum(bytes.subarray(0, bytes.length - 4), message.length) !== stored) throw new Error("inspect link checksum mismatch");
-  return decodeMessage(message, ITEM_FIELDS);
+  const valid = checksum(bytes.subarray(0, bytes.length - 4), message.length) === stored;
+  if (!valid && strict) throw new Error("inspect link checksum mismatch");
+  const item = decodeMessage(message, ITEM_FIELDS);
+  if (!valid && item.defindex === undefined) throw new Error("inspect link checksum mismatch");
+  return item;
 }
 
 function writeVarint(out, value) {
@@ -128,26 +136,49 @@ const floatToBits = f => new DataView(Float32Array.of(f).buffer).getUint32(0, tr
 
 /**
  * Builds an inspect link that carries an item: the inverse of decodeInspectLink.
- * Keychains (charms) are written with their slot, id and pattern; stickers are not written.
+ * Stickers and keychains (charms) are written with the fields they have: slot, id, wear,
+ * scale, rotation, offsets (floats, as the game's protobuf: fixed 32-bit) and pattern.
  * Fields are written in field-number order, as the game does, so encoding a decoded link
  * gives the same link back.
  */
-export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, paintWear = 0, rarity = 0, quality = 0, keychains = [] }) {
+export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, paintWear = 0, rarity = 0, quality = 0,
+  killEaterScoreType, killEaterValue, customName, stickers = [], keychains = [] }) {
   const message = [];
-  const field = (number, wire) => writeVarint(message, (number << 3) | wire);
+  const field = (out, number, wire) => writeVarint(out, (number << 3) | wire);
   for (const [number, value] of [[3, defindex], [4, paintIndex], [5, rarity], [6, quality]]) {
-    if (value) { field(number, 0); writeVarint(message, value); }
+    if (value) { field(message, number, 0); writeVarint(message, value); }
   }
-  if (paintWear) { field(7, 0); writeVarint(message, floatToBits(paintWear)); }
-  if (paintSeed) { field(8, 0); writeVarint(message, paintSeed); }
-  for (const { slot = 0, stickerId, pattern = 0 } of keychains) {
-    const sub = [];
-    for (const [number, value] of [[1, slot], [2, stickerId], [10, pattern]]) {
-      if (value) { writeVarint(sub, number << 3); writeVarint(sub, value); }
+  if (paintWear) { field(message, 7, 0); writeVarint(message, floatToBits(paintWear)); }
+  if (paintSeed) { field(message, 8, 0); writeVarint(message, paintSeed); }
+  if (killEaterScoreType !== undefined) { field(message, 9, 0); writeVarint(message, killEaterScoreType); }
+  if (killEaterValue !== undefined) { field(message, 10, 0); writeVarint(message, killEaterValue); }
+  if (customName) {
+    const text = new TextEncoder().encode(customName);
+    field(message, 11, 2); writeVarint(message, text.length); message.push(...text);
+  }
+  const sub = s => {
+    const out = [];
+    for (const [number, name] of Object.entries(STICKER_FIELDS)) {
+      const value = s[name];
+      if (value === undefined || value === null) continue;
+      if (FLOAT_FIELDS.has(name)) {
+        field(out, Number(number), 5);
+        const bits = floatToBits(value);
+        out.push(bits & 0xff, (bits >>> 8) & 0xff, (bits >>> 16) & 0xff, bits >>> 24);
+      } else if (value || number === "1") {  // the slot even when 0: the game skips stickers without one
+        field(out, Number(number), 0);
+        writeVarint(out, value);
+      }
     }
-    field(20, 2);
-    writeVarint(message, sub.length);
-    message.push(...sub);
+    return out;
+  };
+  for (const [number, list] of [[12, stickers], [20, keychains]]) {
+    for (const s of list) {
+      const bytes = sub(s);
+      field(message, number, 2);
+      writeVarint(message, bytes.length);
+      message.push(...bytes);
+    }
   }
   const framed = Uint8Array.from([0, ...message]);
   const sum = checksum(framed, message.length);
@@ -160,7 +191,7 @@ const CHARM_DEFINDEX = 1355;
 
 /**
  * Maps decoded item fields to engine names using assets/index.json (weapons, gloves, charms).
- * @returns {{ weapon: string, paint: string|null, seed: number, wear: number }}
+ * @returns {{ weapon: string, paint: string|null, seed: number, wear: number, stickers: object[], keychains: object[] }}
  */
 export function itemFromInspect(decoded, index) {
   // A charm on its own: the item "keychain", the charm in its keychain slot, its pattern as seed.
@@ -175,5 +206,6 @@ export function itemFromInspect(decoded, index) {
   const paint = Object.entries(index.paints).find(([, p]) => p.index === decoded.paintIndex)?.[0] ?? null;
   // StatTrak: the link carries a kill counter (fields 9 and 10), whatever its value
   const stattrak = decoded.killEaterValue ?? (decoded.killEaterScoreType !== undefined ? 0 : undefined);
-  return { weapon, paint, seed: decoded.paintSeed ?? 0, wear: decoded.paintWear ?? 0, ...(stattrak !== undefined ? { stattrak } : {}) };
+  return { weapon, paint, seed: decoded.paintSeed ?? 0, wear: decoded.paintWear ?? 0, ...(stattrak !== undefined ? { stattrak } : {}),
+    stickers: decoded.stickers ?? [], keychains: decoded.keychains ?? [], ...(decoded.customName ? { customName: decoded.customName } : {}) };
 }

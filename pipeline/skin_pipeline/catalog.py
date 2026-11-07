@@ -36,6 +36,17 @@ class PaintKit:
     weapons: list = field(default_factory=list)
 
 
+@dataclass
+class StickerKit:
+    """A sticker or a patch (items_game sticker_kits): what an inspect link's stickerId names."""
+    index: int
+    name: str                 # cologne2014_cloud9_holo
+    display_name: str         # Cloud9 (Holo) | Cologne 2014
+    material: str             # stickers/cologne2014/cloud9_holo.vmat (patches: patches/...)
+    kind: str = "sticker"     # "sticker" | "patch"
+    rarity: str = ""
+
+
 # Keys like "[aq_oiled]weapon_ak47" or "[sporty_light_blue]sporty_gloves" in item sets and loot
 # lists say a paint exists on an item.
 _PAIR = re.compile(r"^\[([^\]]+)\]([a-z0-9_]+)$")
@@ -72,6 +83,7 @@ class Catalog:
         self.weapons = self._read_weapons()
         self.weapons.update(self._read_charms())
         self.paint_kits = self._read_paint_kits()
+        self.sticker_kits = self._read_sticker_kits()
         self._link_pairs()
 
     def text(self, token):
@@ -172,6 +184,23 @@ class Catalog:
                 wear_max=float(entry.get("wear_remap_max", 0.8)),
                 rarity=rarity.get(entry["name"], ""),
             )
+        return kits
+
+    def _read_sticker_kits(self):
+        kits = {}
+        for index, entry in self.game.get("sticker_kits", {}).items():
+            if not index.isdigit() or int(index) == 0:
+                continue
+            if entry.get("sticker_material"):
+                material, kind = f"stickers/{entry['sticker_material']}.vmat", "sticker"
+            elif entry.get("patch_material"):
+                material, kind = f"patches/{entry['patch_material']}.vmat", "patch"
+            else:
+                continue
+            kits[int(index)] = StickerKit(
+                index=int(index), name=entry.get("name", index),
+                display_name=self.text(entry.get("item_name", entry.get("name", index))),
+                material=material.lower(), kind=kind, rarity=entry.get("item_rarity", ""))
         return kits
 
     def _link_pairs(self):

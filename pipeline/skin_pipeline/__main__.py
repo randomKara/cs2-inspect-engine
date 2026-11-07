@@ -1,6 +1,7 @@
 """Command line of the pipeline. Run through pipeline/build.sh, which sets up the containers.
 
     python -m skin_pipeline build   --game DIR --work DIR --out DIR [--weapons a,b] [--paints a,b] [--max-texture N]
+                                    [--stickers all|ids] [--only-stickers]
     python -m skin_pipeline shaders --name NAME --dump DIR --combos FILE --vfx FILE --out DIR
     python -m skin_pipeline environments --game DIR --work DIR --out DIR
 """
@@ -22,6 +23,8 @@ def main():
     b.add_argument("--weapons", help="comma-separated weapon names (default: all used by the paints)")
     b.add_argument("--paints", help="comma-separated paint names (default: all)")
     b.add_argument("--max-texture", type=int, default=2048)
+    b.add_argument("--stickers", help='sticker kit ids, comma-separated, or "all"')
+    b.add_argument("--only-stickers", action="store_true", help="build the stickers only")
 
     s = sub.add_parser("shaders", help="convert dumped composite shaders to WebGL2")
     s.add_argument("--name", default="csgo_customweapon", help="shader name (assets/shaders/<name>/)")
@@ -38,7 +41,9 @@ def main():
     args = parser.parse_args()
     split = lambda v: [x for x in v.split(",") if x] if v else None
     if args.command == "build":
-        Build(args.game, args.work, args.out, max_texture=args.max_texture).run(split(args.weapons), split(args.paints))
+        ids = "all" if args.stickers == "all" else [int(x) for x in split(args.stickers) or []]
+        Build(args.game, args.work, args.out, max_texture=args.max_texture).run(
+            split(args.weapons), split(args.paints), sticker_ids=ids, only_stickers=args.only_stickers)
     elif args.command == "environments":
         environments.build(f"{args.game}/game/csgo", args.work, args.out)
     else:
