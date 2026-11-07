@@ -268,3 +268,23 @@ test("inspect links: stickers round-trip, slot 0 written (the game skips sticker
   assert.deepEqual(back[1], { slot: 3, stickerId: 202 });
   assert.equal(encodeInspectLink({ defindex: 7, paintIndex: 44, paintSeed: 661, paintWear: 0.15, stickers: back }), link);
 });
+
+test("inspect links: every kind of item maps to something the engine draws", () => {
+  const index = { weapons: {
+    musickit_3: { defindex: 1314, musicIndex: 3 }, item_4001: { defindex: 4001 }, item_5105: { defindex: 5105 },
+    kc_sticker_display_case: { defindex: 1355, charmId: 37 },
+  }, paints: {} };
+  const item = fields => itemFromInspect(decodeInspectLink(encodeInspectLink(fields), { strict: true }), index);
+  assert.equal(item({ defindex: 1314, musicIndex: 3 }).weapon, "musickit_3");
+  assert.equal(item({ defindex: 4001 }).weapon, "item_4001");   // a case
+  assert.equal(item({ defindex: 5105 }).weapon, "item_5105");   // an agent
+  for (const defindex of [1209, 4609, 1348, 1349]) {               // sticker, patch, graffiti: on a card
+    const card = item({ defindex, stickers: [{ slot: 0, stickerId: 1701, tintId: 3 }] });
+    assert.equal(card.weapon, "@card");
+    assert.deepEqual(card.stickers, [{ slot: 0, stickerId: 1701, wear: 0, tintId: 3 }]);
+  }
+  // a sticker slab: the charm, its sealed sticker in its sticker slot
+  const slab = item({ defindex: 1355, keychains: [{ slot: 0, stickerId: 37, wrappedSticker: 3150 }] });
+  assert.equal(slab.weapon, "kc_sticker_display_case");
+  assert.deepEqual(slab.stickers, [{ slot: 0, stickerId: 3150 }]);
+});

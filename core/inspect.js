@@ -18,7 +18,7 @@ const ITEM_FIELDS = {
 };
 const STICKER_FIELDS = {
   1: "slot", 2: "stickerId", 3: "wear", 4: "scale", 5: "rotation", 6: "tintId",
-  7: "offsetX", 8: "offsetY", 9: "offsetZ", 10: "pattern",
+  7: "offsetX", 8: "offsetY", 9: "offsetZ", 10: "pattern", 11: "highlightReel", 12: "wrappedSticker",
 };
 const FLOAT_FIELDS = new Set(["paintWear", "wear", "scale", "rotation", "offsetX", "offsetY", "offsetZ"]);
 const REPEATED = { stickers: STICKER_FIELDS, keychains: STICKER_FIELDS };
@@ -94,7 +94,7 @@ function decodeMessage(bytes, fields) {
 /** Extracts the hex payload from a full inspect link, a "+csgo_econ_action_preview" command or bare hex. */
 export function inspectPayload(link) {
   const text = decodeURIComponent(String(link)).trim();
-  const m = text.match(/(?:preview\s+|^)([0-9A-Fa-f]{20,})\s*$/);
+  const m = text.match(/(?:preview\s+|^)([0-9A-Fa-f]{10,})\s*$/);  // short for items with a single field (a case: defindex only)
   return m ? m[1] : null;
 }
 
@@ -142,7 +142,7 @@ const floatToBits = f => new DataView(Float32Array.of(f).buffer).getUint32(0, tr
  * gives the same link back.
  */
 export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, paintWear = 0, rarity = 0, quality = 0,
-  killEaterScoreType, killEaterValue, customName, stickers = [], keychains = [] }) {
+  killEaterScoreType, killEaterValue, customName, stickers = [], keychains = [], musicIndex, petIndex }) {
   const message = [];
   const field = (out, number, wire) => writeVarint(out, (number << 3) | wire);
   for (const [number, value] of [[3, defindex], [4, paintIndex], [5, rarity], [6, quality]]) {
@@ -172,13 +172,22 @@ export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, pai
     }
     return out;
   };
-  for (const [number, list] of [[12, stickers], [20, keychains]]) {
+  const stickerMessages = [[12, stickers]];
+  for (const [number, list] of stickerMessages) {
     for (const s of list) {
       const bytes = sub(s);
       field(message, number, 2);
       writeVarint(message, bytes.length);
       message.push(...bytes);
     }
+  }
+  if (musicIndex) { field(message, 17, 0); writeVarint(message, musicIndex); }
+  if (petIndex) { field(message, 19, 0); writeVarint(message, petIndex); }
+  for (const s of keychains) {
+    const bytes = sub(s);
+    field(message, 20, 2);
+    writeVarint(message, bytes.length);
+    message.push(...bytes);
   }
   const framed = Uint8Array.from([0, ...message]);
   const sum = checksum(framed, message.length);
@@ -188,6 +197,9 @@ export function encodeInspectLink({ defindex, paintIndex = 0, paintSeed = 0, pai
 }
 
 const CHARM_DEFINDEX = 1355;
+const MUSIC_KIT_DEFINDEX = 1314;
+// Items shown as a flat card in the game's inspect view: a sticker, a patch, a graffiti (sealed or not).
+const CARD_DEFINDEXES = new Set([1209, 4609, 1348, 1349]);
 
 /**
  * Maps decoded item fields to engine names using assets/index.json (weapons, gloves, charms).
@@ -199,7 +211,22 @@ export function itemFromInspect(decoded, index) {
   if (charm) {
     const name = Object.entries(index.weapons).find(([, w]) => w.charmId === charm.stickerId)?.[0];
     if (!name) throw new Error(`unknown charm ${charm.stickerId}`);
-    return { weapon: name, paint: null, seed: charm.pattern ?? 0, wear: 0 };
+    // a sticker slab: the sticker sealed in it, in its sticker slot
+    const stickers = charm.wrappedSticker ? [{ slot: 0, stickerId: charm.wrappedSticker }] : undefined;
+    return { weapon: name, paint: null, seed: charm.pattern ?? 0, wear: 0, ...(stickers ? { stickers } : {}) };
+  }
+  // A sticker, patch or graffiti on its own: the engine draws it on a card ("@card").
+  if (CARD_DEFINDEXES.has(decoded.defindex)) {
+    const kit = decoded.stickers?.[0];
+    if (!kit?.stickerId) throw new Error("sticker item without its sticker");
+    return { weapon: "@card", paint: null, seed: 0, wear: 0, keychains: [],
+      stickers: [{ slot: 0, stickerId: kit.stickerId, wear: kit.wear ?? 0, ...(kit.tintId ? { tintId: kit.tintId } : {}) }] };
+  }
+  // A music kit: the item "musickit", the kit in its musicIndex.
+  if (decoded.defindex === MUSIC_KIT_DEFINDEX) {
+    const name = Object.entries(index.weapons).find(([, w]) => w.musicIndex === decoded.musicIndex)?.[0];
+    if (!name) throw new Error(`unknown music kit ${decoded.musicIndex}`);
+    return { weapon: name, paint: null, seed: 0, wear: 0, stickers: [], keychains: [] };
   }
   const weapon = Object.entries(index.weapons).find(([, w]) => w.defindex === decoded.defindex)?.[0];
   if (!weapon) throw new Error(`unknown weapon defindex ${decoded.defindex}`);

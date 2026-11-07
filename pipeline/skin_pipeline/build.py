@@ -20,7 +20,7 @@ import os
 import shutil
 import time
 
-from . import materials, meshes, stickers, vrf, weapons
+from . import agents, materials, meshes, stickers, vrf, weapons
 from .catalog import Catalog
 from .paints import PaintReader
 from .textures import TextureStore
@@ -145,11 +145,13 @@ class Build:
             out[name] = {
                 "name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model, "kind": w.kind,
                 **({"charmId": w.charm_id} if w.charm_id is not None else {}),
+                **({"musicIndex": w.music_index} if w.music_index is not None else {}),
                 "paintData": {"uvScale": w.uv_scale, "weaponLength": w.weapon_length},
                 "camera": {"angles": w.camera_angles, "offset": w.camera_offset},
                 **({"view": weapons.view_of(w)} if weapons.view_of(w) else {}),
                 **({"liquidPendulum": pendulum} if (pendulum := self.liquid_pendulum(w, variants)) else {}),
                 **({"stickerSlots": slots} if w.kind == "weapon" and (slots := weapons.sticker_slots(self.vpk, w.model)) else {}),
+                **({"weaponBone": bone} if (bone := weapons.weapon_bone(w, weapons.glb_path(animated, w.model))) else {}),
                 **({"keychain": frames} if (frames := weapons.keychain_frames(self.vpk, w, weapons.glb_path(animated, w.model), variants)) else {}),
                 "models": models_out,
             }
@@ -196,20 +198,71 @@ class Build:
 
     # -- main -------------------------------------------------------------------------------
 
+    def build_agents(self, catalog, names):
+        """Agents: skinned third-person bodies (agents.read_agent) and the menu poses (once)."""
+        plain = os.path.join(self.work, "models_skinned")
+        todo = [catalog.weapons[n].model + "_c" for n in names if not os.path.exists(weapons.glb_path(plain, catalog.weapons[n].model))]
+        if todo:
+            self.log(f"exporting {len(todo)} agents")
+            vrf.export_glb(self.vpk, todo, plain, animations=True, animation_list="__skeleton_only__")
+        poses_dir = os.path.join(self.out, "poses")
+        if not os.path.exists(os.path.join(poses_dir, "index.json")) and names:
+            # the menu animations, read once from one agent exported with every animation (~1 GB)
+            anim_dir = os.path.join(self.work, "agent_anims")
+            found = [g for g in glob.glob(os.path.join(anim_dir, "**", "*.glb"), recursive=True) if not g.endswith("_physics.glb")]
+            source = catalog.weapons[names[0]].model
+            glb = found[0] if found else weapons.glb_path(anim_dir, source)
+            if not os.path.exists(glb):
+                self.log("exporting one agent with its animations")
+                vrf.export_glb(self.vpk, [source + "_c"], anim_dir, animations=True)
+            poses = agents.extract_poses(glb, None)
+            agents.write_poses(self.out, poses)
+            self.log(f"{len(poses)} poses")
+        out = {}
+        for name in names:
+            w = catalog.weapons[name]
+            try:
+                skeleton, prims = agents.read_agent(weapons.glb_path(plain, w.model))
+                calls, _ = weapons.model_info(self.vpk, w.model)
+                for p in prims:
+                    p["material"] = calls[p["order"]][1]
+                self.load_materials([p["material"] for p in prims], strict=False)
+                parts = []
+                for p in prims:
+                    material = self.materials[p["material"]]
+                    p.update(role="plain")
+                    parts.append({"material": p["material"], "role": "plain", "shader": material.shader.removesuffix(".vfx"),
+                                  "target": weapons._render_values(material), "attributes": dict(material.attributes)})
+                tmp = os.path.join(self.work, "mesh.tmp.glb")
+                meshes.write_glb(tmp, prims)
+                digest = hashlib.sha1(open(tmp, "rb").read()).hexdigest()[:16]
+                mesh = f"meshes/{digest}.glb"
+                shutil.move(tmp, os.path.join(self.out, mesh))
+            except (ValueError, KeyError, FileNotFoundError, IndexError) as e:
+                self.log(f"  agent {name} skipped: {e!r}")
+                continue
+            out[name] = {"name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model, "kind": "agent",
+                         "paintData": {"uvScale": 1, "weaponLength": 36}, "camera": {"angles": None, "offset": None},
+                         "view": {"front": [0, 0, 1], "up": [0, 1, 0]}, "skeleton": skeleton,
+                         "team": "ct" if "/ctm_" in w.model else "t",
+                         "models": {"hd": {"mesh": mesh, "parts": parts}}}
+        return out
+
     def build_stickers(self, catalog, ids):
         """Sticker kits (all when ids is "all"): their materials, then their textures."""
         kits = catalog.sticker_kits if ids == "all" else {i: catalog.sticker_kits[i] for i in ids if i in catalog.sticker_kits}
         self.log(f"{len(kits)} stickers")
-        self.load_materials([k.material for k in kits.values()], strict=False)
+        self.load_materials([k.material for k in kits.values() if k.kind != "graffiti"], strict=False)
         data = stickers.build(catalog, self.materials, ids=set(kits), log=self.log)
         refs = self.texture_refs(data, set())
         self.log(f"converting {len(refs)} sticker textures")
         self.textures.convert(refs, log=self.log)
         self.link_textures(data)
         stickers.write(self.out, data)
+        stickers.write_tints(self.out, catalog.graffiti_tints)
         return data
 
-    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False):
+    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False, agent_names=None):
         start = time.time()
         if only_stickers:
             self.extract_text()
@@ -218,15 +271,22 @@ class Build:
             self.log(f"done in {time.time() - start:.0f}s")
             return
         self.extract_text()
-        catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"))
+        models = set(vrf.list_files(self.vpk, "models/", ["vmdl_c"])) | set(vrf.list_files(self.vpk, "agents/", ["vmdl_c"]))
+        catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"),
+                          model_exists=lambda m: m + "_c" in models)
         paint_names = paint_names or sorted(catalog.paint_kits)
         # Every paintable weapon by default: knives are missing from the loot lists that pair paints with weapons.
-        weapon_names = weapon_names or sorted(catalog.weapons)
+        # agents are posed characters: built by their own step (not yet in the default build)
+        weapon_names = weapon_names or sorted(n for n, w in catalog.weapons.items() if w.kind != "agent")
+        if agent_names == ["all"]:
+            agent_names = sorted(n for n, w in catalog.weapons.items() if w.kind == "agent")
         self.log(f"{len(paint_names)} paints, {len(weapon_names)} weapons")
 
         paints = self.build_paints(catalog, paint_names)
         self.log(f"{len(paints)} paint recipes")
-        weapon_data = self.build_weapons(catalog, weapon_names)
+        weapon_data = self.build_weapons(catalog, [n for n in weapon_names if catalog.weapons[n].kind != "agent"])
+        agent_names = [n for n in (agent_names or []) if n in catalog.weapons and catalog.weapons[n].kind == "agent"]
+        weapon_data.update(self.build_agents(catalog, agent_names))
         self.log(f"{len(weapon_data)} weapons")
 
         refs = self.texture_refs(paints, set()) | self.texture_refs(weapon_data, set())
@@ -256,7 +316,8 @@ class Build:
         for name, w in weapon_data.items():
             index["weapons"][name] = {"defindex": w["defindex"], "displayName": w["displayName"],
                                       "kind": w.get("kind", "weapon"), "variants": sorted(w["models"]),
-                                      **({"charmId": w["charmId"]} if "charmId" in w else {})}
+                                      **({"charmId": w["charmId"]} if "charmId" in w else {}),
+                                      **({"musicIndex": w["musicIndex"]} if "musicIndex" in w else {})}
         for name, p in paints.items():
             index["paints"][name] = {"index": p["index"], "displayName": p["displayName"], "style": p["style"],
                                      "legacyModel": p["legacyModel"], "wear": p["wear"], "rarity": p["rarity"],

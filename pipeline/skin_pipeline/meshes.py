@@ -444,7 +444,7 @@ def write_glb(path, primitives):
         # Keep only the vertices the primitive draws (exported meshes share one vertex buffer).
         used, remapped = np.unique(p["indices"], return_inverse=True)
         p = {**p, "indices": remapped.astype(np.uint32),
-             **{k: p[k][used] for k in VERTEX_ARRAYS}}
+             **{k: p[k][used] for k in VERTEX_ARRAYS + (("joints", "weights") if p.get("joints") is not None else ())}}
         n = len(p["positions"])
         # Vertex attributes must be 4-byte aligned: each 3-byte normal is padded to 4 bytes.
         normals = np.zeros((n, 4), np.int8)
@@ -457,6 +457,16 @@ def write_glb(path, primitives):
         }
         if p.get("sticker_uv"):  # parts that can carry stickers (csgo_weapon F_STICKERS)
             attrs["TEXCOORD_1"] = add(p["uvs2"], 34962, "VEC2", 5126)
+        if p.get("joints") is not None:  # skinned (agents): 4 bones per vertex, weights as normalised bytes
+            order = np.argsort(-p["weights"], axis=1)[:, :4]
+            joints = np.take_along_axis(p["joints"], order, axis=1)
+            weights = np.take_along_axis(p["weights"], order, axis=1)
+            weights = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
+            w8 = np.round(weights * 255).astype(np.int32)
+            w8[:, 0] += 255 - w8.sum(axis=1)  # exactly 255 in all
+            attrs["JOINTS_0"] = add(joints.astype(np.uint8 if joints.max() < 256 else np.uint16), 34962, "VEC4",
+                                    5121 if joints.max() < 256 else 5123)
+            attrs["WEIGHTS_0"] = add(w8.astype(np.uint8), 34962, "VEC4", 5121, normalized=True)
         idx = p["indices"].astype(np.uint16 if n < 65536 else np.uint32)
         indices = add(idx.reshape(-1, 1), 34963, "SCALAR", 5123 if idx.dtype == np.uint16 else 5125)
         materials.append({"name": p["material"], "extras": {"role": p["role"]}})

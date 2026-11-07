@@ -12,7 +12,9 @@ from .meshes import VERTEX_ARRAYS
 RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask",
                    "g_tGlitterNormal", "g_tSelfIllumMask",
                    # stickers (csgo_weapon F_STICKERS): where they may go and their wear, the scratches
-                   "g_tStickerWepInputs", "g_tStickerScratches")
+                   "g_tStickerWepInputs", "g_tStickerScratches",
+                   # csgo_vertexlitgeneric (cases, coins, pins): a decal over the color, on the second UVs
+                   "g_tDecal")
 
 _MODEL_TOKENS = re.compile(r"m_nIndexCount = (\d+)|m_material = resource:\"([^\"]+)\"|m_boneName = \"([^\"]+)\"|(m_bones = )")
 
@@ -141,6 +143,16 @@ def sticker_slots(vpk, model):
     return out
 
 
+def weapon_bone(weapon, skeleton_glb):
+    """The glTF world matrix (row-major) of the model's "weapon" bone, which the game merges with
+    a character's "wpn" bone when the weapon is held; None for models the pipeline poses."""
+    if weapon.kind != "weapon" or is_knife(weapon) or weapon.name in VIEWS or not skeleton_glb or not os.path.exists(skeleton_glb):
+        return None
+    bones = meshes.node_worlds(skeleton_glb)
+    m = bones.get("weapon")
+    return [round(float(x), 6) for x in np.asarray(m).reshape(-1)] if m is not None else None
+
+
 def keychain_frames(vpk, weapon, skeleton_glb, variants):
     """Where a charm hangs on each model variant: {variant: {"bone": 4x4 glTF world matrix of the
     attachment's bone (row-major), "offset": inches, "rotation": quaternion}} from the model's
@@ -197,7 +209,7 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
         variant = "legacy" if "legacy" in prim["mesh"] else "hd"
         material = materials[material_path]
         inputs_path = material.attributes.get("composite_inputs")
-        inputs_path = inputs_path if isinstance(inputs_path, str) else None
+        inputs_path = inputs_path if isinstance(inputs_path, str) and inputs_path != "none" else None
         painted = bool(inputs_path) or material.attributes.get("composite_target") == "true"
         role = "paint" if painted else ("sticker_gaps" if "sticker_gaps" in material_path else "plain")
         if prim.get("stattrak"):  # shown only on StatTrak items; the display shows the counter
@@ -212,7 +224,8 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
         if role == "stattrak":  # which way the counter faces (knives: engraved on one face of the blade)
             n = prim["normals"][np.unique(prim["indices"])].mean(axis=0)
             part["facing"] = [round(float(x), 3) for x in n / max(float(np.linalg.norm(n)), 1e-9)]
-        prim.update(material=material_path, role=role, sticker_uv=bool(material.features.get("F_STICKERS")))
+        prim.update(material=material_path, role=role,
+                    sticker_uv=bool(material.features.get("F_STICKERS") or material.features.get("F_DECAL_TEXTURE")))
         v = variants.setdefault(variant, {"primitives": [], "parts": []})
         v["primitives"].append(prim)
         v["parts"].append(part)

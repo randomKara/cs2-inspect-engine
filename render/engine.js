@@ -179,7 +179,7 @@ function colorAdjustments(target, dynamic = {}, seed = 0) {
 function stickerList(stickers) {
   return (stickers ?? []).map(s => ({
     slot: s.slot ?? 0, id: s.stickerId ?? s.id, wear: s.wear ?? 0, rotation: s.rotation ?? 0,
-    offsetX: s.offsetX ?? 0, offsetY: s.offsetY ?? 0,
+    offsetX: s.offsetX ?? 0, offsetY: s.offsetY ?? 0, tintId: s.tintId ?? 0,
   })).filter(s => s.id).slice(0, 5);
 }
 
@@ -197,7 +197,7 @@ const STICKER_FLAGS = [["g_bAutomaticPBRColorFitting", 1], ["g_bLegacyTintMultip
  * not shown, as in the game. The link's scale has no visible effect. Rotation: degrees, added
  * to the slot's own (turns).
  */
-function stickerUniforms(target, stickers, data, slots) {
+function stickerUniforms(target, stickers, data, slots, tints = {}) {
   const first = (v, d = 0) => (Array.isArray(v) ? v[0] : v) ?? d;
   const pair = v => (Array.isArray(v) ? [v[0] ?? 0, v[1] ?? 0] : [0, 0]);
   const placeOf = slot => {
@@ -217,8 +217,11 @@ function stickerUniforms(target, stickers, data, slots) {
     wear.push(s.wear, bias[0], bias[1], first(v.g_fWearScratches, 1));
     // g_flTintSaturate: the shader's uniform is 1 - the material's value (its Expression(1-this))
     look.push(first(v.g_flColorBoost, 1), first(v.g_flSfxColorBoost, 1), 1 - first(v.g_flTintSaturate, 1), first(v.g_flGlitterScale, 1));
-    tint.push(...(Array.isArray(v.g_vColorTint) ? v.g_vColorTint.slice(0, 3).map(srgbToLinear) : [1, 1, 1]));
-    flags.push(STICKER_FLAGS.reduce((f, [name, bit]) => (first(v[name]) ? f | bit : f), 0));
+    // a graffiti: its texture times the link's tint (stickers/tints.json), flag 512
+    const hex = data[i]?.kind === "graffiti" ? tints[s.tintId] : null;
+    tint.push(...(hex ? [1, 3, 5].map(k => srgbToLinear(parseInt(hex.slice(k, k + 2), 16) / 255))
+      : Array.isArray(v.g_vColorTint) ? v.g_vColorTint.slice(0, 3).map(srgbToLinear) : [1, 1, 1]));
+    flags.push(STICKER_FLAGS.reduce((f, [name, bit]) => (first(v[name]) ? f | bit : f), hex ? 512 : 0));
   });
   while (place.length < 20) place.push(0, 0, 0, 0);
   while (wear.length < 20) wear.push(0, 0, 0, 0);
@@ -266,6 +269,64 @@ function charmMatrix(frame, keychain) {
   return new Float32Array([0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c])));
 }
 
+// Shaders whose textures are read as csgo_vertexlitgeneric's: color, normal with roughness in
+// blue, metalness in green (render/weapon.js layout 4).
+const GENERIC_SHADERS = new Set(["csgo_vertexlitgeneric", "csgo_complex", "csgo_generic_blend", "generic"]);
+
+const UPRIGHT_KINDS = new Set(["case", "collectible", "musickit", "agent"]);
+
+/** Column-major 4x4 of a translation and a quaternion: [tx, ty, tz, qx, qy, qz, qw]. */
+function trsColumns([tx, ty, tz, x, y, z, w]) {
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0,
+    2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0,
+    2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0,
+    tx, ty, tz, 1,
+  ];
+}
+
+/** Product of column-major 4x4 matrices. */
+function mulColumns(a, b) {
+  const out = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return out;
+}
+
+const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
+
+/** Inverse of a rigid column-major 4x4 (rotation and translation). */
+function invertRigid(m) {
+  const r = [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1];
+  const t = [m[12], m[13], m[14]];
+  r[12] = -(r[0] * t[0] + r[4] * t[1] + r[8] * t[2]);
+  r[13] = -(r[1] * t[0] + r[5] * t[1] + r[9] * t[2]);
+  r[14] = -(r[2] * t[0] + r[6] * t[1] + r[10] * t[2]);
+  return r;
+}
+
+/**
+ * The world matrices (column-major) of a skeleton's bones in a pose (poses/<name>.json: local
+ * [t, q] per bone name; bones it does not name keep their bind pose).
+ */
+function poseWorlds(skeleton, pose = {}) {
+  const world = new Array(skeleton.bones.length);
+  const of = i => {
+    if (!world[i]) {
+      const local = trsColumns(pose[skeleton.bones[i]] ?? skeleton.bind[i]);
+      const p = skeleton.parents[i];
+      world[i] = p >= 0 ? mulColumns(of(p), local) : local;
+    }
+    return world[i];
+  };
+  skeleton.bones.forEach((_, i) => of(i));
+  return world;
+}
+
+// The buy menu pose of each weapon (poses/<team>_buymenu_<key>...): keys that differ from the
+// weapon's name. Knives and the rest fall back to the main menu idles of their class.
+const BUY_POSE_KEYS = { ak47: "ak", glock: "glock18", cz75a: "cz75", m4a1_silencer: "m4a1", m4a1: "m4a4", galilar: "galilar",
+  mp5sd: "mp5sd", sawedoff: "sawedoff", hkp2000: "hkp2000", usp_silencer: "usp_silencer", taser: "taser" };
+
 const MAX_ZOOM = 12;
 
 export class SkinEngine {
@@ -306,6 +367,7 @@ export class SkinEngine {
       normal: solidTexture(this.gl, [0.5, 0.5, 0, 1]),
       black: solidTexture(this.gl, [0, 0, 0, 1]),
       clear: solidTexture(this.gl, [0, 0, 0, 0], true),
+      stickerNR: solidTexture(this.gl, [0.5, 0.5, 0.7, 0]),  // flat, fairly rough (patches have no such map)
     };
     this.stickerSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
@@ -368,27 +430,134 @@ export class SkinEngine {
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
    */
-  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains }) {
+  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose }) {
     const [weaponData, paintData] = await Promise.all([
-      this.fetchJson(`weapons/${weapon}.json`),
+      weapon === "@card" ? this.cardItem(stickerList(stickers)[0]) : this.fetchJson(`weapons/${weapon}.json`),
       paint ? this.fetchJson(`paints/${paint}.json`) : null,
     ]);
     const models = weaponData.models;
     const chosen = variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
     const model = models[chosen] ?? models.hd ?? Object.values(models)[0];
-    const primitives = await this.mesh(model.mesh);
+    const primitives = model.primitives ?? await this.mesh(model.mesh);
 
     const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
     parts.push(...await this.charmParts(weaponData, chosen, keychains));
+    if (weaponData.kind === "agent" && !agent) {
+      // an agent on its own, as the game's inspect view shows it: holding a Desert Eagle in its
+      // main menu pistol pose
+      return this.load({ weapon: "weapon_deagle", agent: weapon, pose: pose ?? (weaponData.team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle") });
+    }
+    if (agent) {
+      parts.push(...await this.equip(weapon, weaponData, parts, agent, pose));
+    }
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
     this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
-      stickers: stickerList(stickers), keychains: keychains ?? [],
+      stickers: stickerList(stickers), keychains: keychains ?? [], agent: agent ?? null, pose: pose ?? null,
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
     await Promise.all([this.prepare(), this.prepareStickers()]);
     if (first) this.frame();
     this.render();
     if (this.quality !== this.targetQuality) this.upgrade();
     return this.item;
+  }
+
+  /**
+   * A sticker, patch or graffiti on its own, as the game shows it: on a flat card (its paper
+   * backing, a patch's card, a light wall for graffiti), drawn with the weapon's sticker shading
+   * (one slot covering the card). Returns a weapons/<name>.json-like description.
+   */
+  async cardItem(sticker) {
+    const data = sticker ? await this.fetchJson(`stickers/${sticker.id}.json`) : null;
+    const place = data?.place ?? { offset: [0, 0], scale: 1.15, rotation: 0 };  // a sticker: a margin of paper round it
+    const target = {
+      F_STICKERS: 1, g_tColor: data?.card?.g_tColor, g_tNormal: data?.card?.g_tNormal,
+      g_vColorTint: data?.kind === "graffiti" ? [0.72, 0.71, 0.68] : [1, 1, 1],
+    };
+    return {
+      name: "@card", kind: "card", displayName: data?.displayName ?? "", view: { front: [0, 0, 1], up: [0, 1, 0] },
+      stickerSlots: { hd: [{ slot: 0, ...place }] },
+      models: { hd: { primitives: [this.cardPrimitive()], parts: [{ role: "plain", shader: "csgo_vertexlitgeneric", target, attributes: {} }] } },
+    };
+  }
+
+  /** A square of 15 cm facing +z, its texture coordinates (both sets) top-left to bottom-right. */
+  cardPrimitive() {
+    if (this.card) return this.card;
+    const gl = this.gl;
+    const h = 0.075;
+    const pos = [-h, h, 0, h, h, 0, h, -h, 0, -h, -h, 0];
+    const uv = [0, 0, 1, 0, 1, 1, 0, 1];
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const attribute = (location, data, size) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+    };
+    attribute(0, pos, 3);
+    attribute(1, [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3);
+    attribute(2, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], 4);
+    attribute(3, uv, 2);
+    attribute(4, uv, 2);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    this.card = { vao, count: 6, indexType: gl.UNSIGNED_SHORT, material: "card", role: "plain", stickerUv: true,
+      bounds: { min: [-h, -h, 0], max: [h, h, 0] }, surface: { area: 4 * h * h, centroid: [0, 0, 0] } };
+    return this.card;
+  }
+
+  /**
+   * An agent's bones in a pose: the skinning matrices as a float texture (4 texels per bone, the
+   * columns), and the bones' world matrices by name (column-major).
+   */
+  async agentBones(agentData, poseName) {
+    const skeleton = agentData.skeleton;
+    const pose = poseName ? (await this.fetchJson(`poses/${poseName}.json`).catch(() => null))?.bones ?? {} : {};
+    const world = poseWorlds(skeleton, pose);
+    const data = new Float32Array(skeleton.bones.length * 16);
+    world.forEach((w, i) => data.set(mulColumns(w, rowsToColumns(skeleton.inverseBind[i])), i * 16));
+    const gl = this.gl;
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, skeleton.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return { texture, world: Object.fromEntries(skeleton.bones.map((n, i) => [n, world[i]])) };
+  }
+
+  /** The pose an agent holds a weapon in: its buy menu pose, else its class's main menu idle. */
+  async poseFor(weapon, team) {
+    const index = await this.fetchJson("poses/index.json");
+    const base = weapon.replace(/^weapon_/, "");
+    const key = BUY_POSE_KEYS[base] ?? base;
+    const names = Object.keys(index);
+    const buy = names.filter(n => n.startsWith(`${team}_buymenu_${key}`)).sort().pop()
+      ?? names.filter(n => n.startsWith(`sh_buymenu_${key}`)).sort().pop();
+    if (buy) return buy;
+    const knife = weapon.startsWith("weapon_knife") || weapon === "weapon_bayonet";
+    return knife ? `${team}_main_menu_knife_idle` : team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle";
+  }
+
+  /**
+   * The "equipped" view: the weapon in an agent's hands. The agent is posed (its buy menu pose
+   * for this weapon) and the weapon placed so that its "weapon" bone lies on the agent's "wpn"
+   * bone, as the game merges them. Returns the agent's parts; the weapon's get their place.
+   */
+  async equip(weapon, weaponData, weaponParts, agentName, poseName) {
+    const agentData = await this.fetchJson(`weapons/${agentName}.json`);
+    const pose = poseName ?? await this.poseFor(weapon, agentData.team ?? "t");
+    const bones = await this.agentBones(agentData, pose);
+    const wpn = bones.world.wpn;
+    const own = weaponData.weaponBone ?? weaponData.keychain?.hd?.bone;
+    if (wpn && own) {
+      const m = new Float32Array(mulColumns(wpn, invertRigid(rowsToColumns(own))));
+      for (const p of weaponParts) { p.model = p.model ? new Float32Array(mulColumns(m, p.model)) : m; p.held = true; }
+    }
+    const model = agentData.models.hd;
+    const primitives = await this.mesh(model.mesh);
+    return model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: bones.texture, agent: true }));
   }
 
   /**
@@ -511,7 +680,11 @@ export class SkinEngine {
    */
   async prepareStickers() {
     const item = this.item;
-    const stickers = item.stickers;
+    // the item's own stickers, then the sticker sealed in a slab hung on it (its own layer)
+    const own = item.stickers;
+    const slab = item.parts.some(p => p.attached && p.info.target?.F_STICKERS) && item.keychains?.[0]?.wrappedSticker
+      ? stickerList([{ slot: 0, stickerId: item.keychains[0].wrappedSticker }]) : [];
+    const stickers = [...own, ...slab];
     if (!stickers.length) {
       this.renderer.stickers = null;
       for (const part of item.parts) part.stickers = null;
@@ -522,7 +695,7 @@ export class SkinEngine {
     const arrays = await this.cached(`stickers:${key}`, async () => {
       const load = async (name, srgb, fallback) => Promise.all(data.map(async d => (await this.texture(d?.values?.[name], srgb)) ?? fallback));
       const [color, nr, sfx, spectrum, glitter] = await Promise.all([
-        load("g_tColor", true, this.defaults.clear), load("g_tNormalRoughness", false, this.defaults.normal),
+        load("g_tColor", true, this.defaults.clear), load("g_tNormalRoughness", false, this.defaults.stickerNR),
         load("g_tSfxMask", false, this.defaults.black), load("g_tHoloSpectrum", true, this.defaults.white),
         load("g_tGlitterNormal", false, this.defaults.normal),
       ]);
@@ -535,14 +708,20 @@ export class SkinEngine {
     });
     if (item !== this.item) return;
     let scratches = null;
+    const tints = data.some(d => d?.kind === "graffiti") ? await this.fetchJson("stickers/tints.json") : {};
     await Promise.all(item.parts.map(async part => {
       const target = part.info.target ?? {};
-      if (!target.F_STICKERS || !part.primitive.stickerUv) { part.stickers = null; return; }
+      const mine = part.attached ? slab : own;
+      if (!target.F_STICKERS || !part.primitive.stickerUv || !mine.length) { part.stickers = null; return; }
       const [inputs, scratch] = await Promise.all([this.texture(target.g_tStickerWepInputs, false),
         this.texture(target.g_tStickerScratches, false)]);
       scratches ??= scratch;
-      const slots = item.weaponData.stickerSlots?.[item.variant] ?? null;
-      part.stickers = inputs ? { ...stickerUniforms(target, stickers, data, slots), inputs } : null;
+      const base = part.attached ? own.length : 0;
+      const slots = part.attached ? null : item.weaponData.stickerSlots?.[item.variant] ?? null;
+      const card = item.weaponData.kind === "card";  // the whole card takes the sticker
+      part.stickers = inputs || card
+        ? { ...stickerUniforms(target, mine, data.slice(base, base + mine.length), slots, tints), inputs: inputs ?? this.defaults.white, base }
+        : null;
     }));
     this.renderer.stickers = { arrays, scratches: scratches ?? this.defaults.white, sampler: this.stickerSampler, count: stickers.length };
   }
@@ -557,11 +736,12 @@ export class SkinEngine {
     await Promise.all(parts.map(async part => {
       const target = part.info.target;
       if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
-        const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum] = await Promise.all([
+        const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum, decal] = await Promise.all([
           this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
           this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
           this.texture(target.g_tTintMask, false), this.texture(target.g_tGlitterNormal, false),
           this.texture(target.g_tSelfIllumMask, false),
+          target.F_DECAL_TEXTURE && part.primitive.stickerUv ? this.texture(target.g_tDecal, true) : null,
         ]);
         if (!current()) return;
         part.textures = {
@@ -569,6 +749,7 @@ export class SkinEngine {
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
           tintMask: tintMask ?? this.defaults.white, glitter: glitter ?? this.defaults.normal,
           selfIllum: selfIllum ?? this.defaults.white,
+          decal,
         };
         const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
         // csgo_weapon's self-illumination (the StatTrak display), alpha test and depth bias
@@ -577,7 +758,9 @@ export class SkinEngine {
         part.zBias = first(target.g_flZBias);
         part.roughMetalSrgb = false;
         const shader = part.info.shader ?? "";
-        part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3 : 0;
+        part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3
+          : GENERIC_SHADERS.has(shader) ? 4 : 0;
+        part.metal = [roughMetal ? 1 : 0, first(target.g_flMetalness)];
         part.adjustments = colorAdjustments(target, part.info.dynamic, part.seed ?? seed);
         part.liquidValues = part.layout === 3 ? liquidValues(target, part.info.dynamic) : null;  // per view, in render()
         part.pearlescentScale = part.adjustments.pearlescentScale;
@@ -649,7 +832,8 @@ export class SkinEngine {
    * lying down and knives standing up; both end up horizontal.
    */
   frame() {
-    const bounds = this.item.parts.filter(p => !p.attached).reduce((b, p) => ({
+    const framed = this.item.agent ? this.item.parts.filter(p => p.agent) : this.item.parts.filter(p => !p.attached);
+    const bounds = framed.reduce((b, p) => ({
       min: b.min.map((v, i) => Math.min(v, p.primitive.bounds.min[i])),
       max: b.max.map((v, i) => Math.max(v, p.primitive.bounds.max[i])),
     }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
@@ -662,13 +846,18 @@ export class SkinEngine {
       // items the pipeline posed (gloves, charms, dual pistols) carry their camera
       this.orbit.front = view.front;
       this.orbit.up = view.up;
+    } else if (UPRIGHT_KINDS.has(this.item.weaponData.kind) || this.item.agent) {
+      // standing items (cases, coins, pins, music kits, agents): the game's up (glTF y) stays up,
+      // seen from the thinner horizontal side (their face)
+      this.orbit.up = [0, 1, 0];
+      this.orbit.front = size[0] < size[2] ? [1, 0, 0] : [0, 0, 1];
     } else {
       this.orbit.front = unit(thin);
       this.orbit.up = unit(mid);
     }
     // The item turns round the centre of its surface, which never moves: a point on the item
     // (the bounding box centre can be in the air, beside a pistol's grip).
-    const shown = this.item.parts.filter(p => !p.attached && (p.info.role !== "stattrak" || this.item.stattrak !== null));
+    const shown = this.item.agent ? framed : this.item.parts.filter(p => !p.attached && (p.info.role !== "stattrak" || this.item.stattrak !== null));
     const area = shown.reduce((sum, p) => sum + p.primitive.surface.area, 0);
     const pivot = area > 0
       ? shown.reduce((c, p) => vec3.add(c, vec3.scale(p.primitive.surface.centroid, p.primitive.surface.area / area)), [0, 0, 0])

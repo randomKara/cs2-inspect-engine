@@ -7,7 +7,12 @@ csgo_weapon_sticker, whose values are those of the weapon shader's slot 0
 goes to. Output:
 
     stickers/index.json       {id: [name, display name, kind]}
-    stickers/<id>.json        {id, name, displayName, kind, material, values}
+    stickers/<id>.json        {id, name, displayName, kind, material, values, card, place}
+    stickers/tints.json       graffiti tints: {id: "#rrggbb"}
+
+Kinds: sticker, patch (its csgo_character slot-0 texture as a sticker, "place" on its card),
+graffiti (a texture, no material: tinted by the link's tintId). "card": what the game shows the
+item on in its inspect view (a sticker's paper backing, a patch's card).
 
 values: the slot-0 parameters with "Sticker0" removed from their names (g_bHolographic,
 g_vWearBias...; g_tSticker0 becomes g_tColor), textures as {"texture": path} references.
@@ -31,23 +36,52 @@ def slot_values(material):
     return out
 
 
+def patch_values(material):
+    """A patch (csgo_character F_PATCHES, slot 0) as sticker values, and where it sits on its card."""
+    v = material.values()
+    values = {"g_tColor": {"texture": material.textures["g_tPatch0"]}, "g_bAutomaticPBRColorFitting": 0}
+    offset = v.get("g_vPatch0Offset", [0, 0])
+    place = {"offset": [offset[0], offset[1]], "scale": v.get("g_flPatch0Scale", 1) or 1, "rotation": v.get("g_flPatch0Rotation", 0)}
+    return values, place
+
+
+def card(material):
+    """What the item shows itself on in the game's inspect view: the material's own color and normal
+    (a sticker's paper backing, a patch's dark card)."""
+    return {k: {"texture": material.textures[k]} for k in ("g_tColor", "g_tNormal") if k in material.textures}
+
+
 def build(catalog, materials, ids=None, log=print):
     """{id: sticker json} for the given kit ids (default: all) whose material exists."""
     kits = [k for i, k in sorted(catalog.sticker_kits.items()) if ids is None or i in ids]
     out = {}
     for kit in kits:
+        base = {"id": kit.index, "name": kit.name, "displayName": kit.display_name, "kind": kit.kind,
+                "rarity": kit.rarity, "material": kit.material}
+        if kit.kind == "graffiti":  # its texture, tinted (stickers/tints.json)
+            out[kit.index] = {**base, "shader": "graffiti", "values": {"g_tColor": {"texture": kit.material},
+                                                                        "g_bAutomaticPBRColorFitting": 0, "g_bPaperBacking": 0}}
+            continue
         material = materials.get(kit.material)
         if material is None:
             continue
-        out[kit.index] = {
-            "id": kit.index, "name": kit.name, "displayName": kit.display_name, "kind": kit.kind,
-            "rarity": kit.rarity, "material": kit.material, "shader": material.shader.removesuffix(".vfx"),
-            "values": slot_values(material),
-        }
+        if kit.kind == "patch" and "g_tPatch0" in material.textures:
+            values, place = patch_values(material)
+            out[kit.index] = {**base, "shader": material.shader.removesuffix(".vfx"), "values": values, "place": place,
+                              "card": card(material)}
+            continue
+        out[kit.index] = {**base, "shader": material.shader.removesuffix(".vfx"), "values": slot_values(material),
+                          "card": card(material)}
     missing = len(kits) - len(out)
     if missing:
         log(f"  {missing} sticker materials not found")
     return out
+
+
+def write_tints(out_dir, tints):
+    os.makedirs(os.path.join(out_dir, "stickers"), exist_ok=True)
+    with open(os.path.join(out_dir, "stickers", "tints.json"), "w") as f:
+        json.dump({str(k): v for k, v in sorted(tints.items())}, f, separators=(",", ":"))
 
 
 def write(out_dir, stickers):

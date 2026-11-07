@@ -19,6 +19,10 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aTangent;
 layout(location = 3) in vec2 aUv;
 layout(location = 4) in vec2 aUv2;   // sticker projection coordinates (TEXCOORD_1)
+layout(location = 5) in uvec4 aJoints;  // skinned meshes (agents): 4 bones
+layout(location = 6) in vec4 aWeights;
+uniform bool uSkinned;
+uniform highp sampler2D tBones;      // the bones' skinning matrices, 4 texels (columns) each
 uniform mat4 uViewProjection;
 uniform mat4 uModel;        // an attached model (a charm on its weapon): its place; identity otherwise
 uniform int uStatTrak;      // StatTrak display: the counter value (-1: not a display)
@@ -28,11 +32,26 @@ out vec3 vNormal;
 out vec4 vTangent;
 out vec2 vUv;
 out vec2 vUv2;
+mat4 boneMatrix(uint i) {
+  int x = int(i) * 4;
+  return mat4(texelFetch(tBones, ivec2(x, 0), 0), texelFetch(tBones, ivec2(x + 1, 0), 0),
+              texelFetch(tBones, ivec2(x + 2, 0), 0), texelFetch(tBones, ivec2(x + 3, 0), 0));
+}
+
 void main() {
-  vPosition = (uModel * vec4(aPosition, 1.0)).xyz;
+  vec4 position = vec4(aPosition, 1.0);
+  vec3 normal = aNormal, tangent = aTangent.xyz;
+  if (uSkinned) {
+    mat4 skin = aWeights.x * boneMatrix(aJoints.x) + aWeights.y * boneMatrix(aJoints.y)
+              + aWeights.z * boneMatrix(aJoints.z) + aWeights.w * boneMatrix(aJoints.w);
+    position = skin * position;
+    normal = mat3(skin) * normal;
+    tangent = mat3(skin) * tangent;
+  }
+  vPosition = (uModel * position).xyz;
   vUv2 = aUv2;
-  vNormal = mat3(uModel) * aNormal;
-  vTangent = vec4(mat3(uModel) * aTangent.xyz, aTangent.w);
+  vNormal = mat3(uModel) * normal;
+  vTangent = vec4(mat3(uModel) * tangent, aTangent.w);
   vUv = aUv;
   // The StatTrak display, as the game's vertex shader: vertices with v < 0 belong to digit k
   // (u's integer part - 1); the digit's u moves to its cell of the atlas (0: blank, 1 + d: digit d),
@@ -99,7 +118,11 @@ uniform vec3 uColorTint;       // g_vColorTint, linear
 uniform sampler2D tGlitter;    // g_tGlitterNormal: flake normals (rg, hemi-octahedral) and coverage (a)
 uniform vec4 uGlitter;         // intensity (0 = off), scale (with g_flUvScale1), rainbow spread, rainbow balance
 uniform int uLayout;           // 0: weapon paint composites, 1: csgo_character textures,
-                               // 2: a csgo_weapon material used directly (charms, unpainted parts)
+                               // 2: a csgo_weapon material used directly (charms, unpainted parts),
+                               // 4: csgo_vertexlitgeneric / csgo_complex (cases, coins, pins, music kits)
+uniform vec2 uMetal;           // layout 4: x 1 if a metalness texture is bound, else y is the metalness
+uniform bool uDecal;           // F_DECAL_TEXTURE: g_tDecal blended over the color, on the second UVs
+uniform sampler2D tDecal;
 uniform vec4 uRoughMetal;      // layout 2: roughness contrast and brightness, metalness remap range
 uniform sampler2D tSelfIllum;  // csgo_weapon self-illumination mask (r)
 uniform float uSelfIllum;      // its brightness (0 = off)
@@ -322,6 +345,7 @@ vec3 liquidBehind(vec3 d, float roughness) {
 // animation, the editor's highlights and the edge parallax left out). Up to five, drawn in order,
 // each over the previous ones. Their textures are layers of arrays (one layer per sticker).
 uniform int uStickerCount;
+uniform int uStickerBase;                   // this part's first layer in the arrays (a sticker slab hung on a stickered weapon)
 uniform sampler2D tStickerInputs;           // g_tStickerWepInputs: r where stickers may go, g cavity
 uniform sampler2D tStickerScratches;        // g_tStickerScratches (r)
 uniform mediump sampler2DArray tStickerColor;    // g_tSticker: color (sRGB), alpha = coverage and wear order
@@ -334,7 +358,8 @@ uniform vec4 uStickerWear[5];    // wear, wear bias x, y, wear scratches
 uniform vec4 uStickerLook[5];    // color boost, sfx color boost, tint saturate, glitter scale
 uniform vec3 uStickerTint[5];    // g_vColorTint (linear)
 uniform int uStickerFlags[5];    // 1 PBR fitting, 2 legacy tint, 4 metallic, 8 holographic, 16 paper backing,
-                                 // 32 preserve roughness, 64 glitter, 128 self-illum, 256 clamp spectrum v
+                                 // 32 preserve roughness, 64 glitter, 128 self-illum, 256 clamp spectrum v,
+                                 // 512 color times tint (graffiti)
 const vec3 ALBEDO_LEVELS = vec3(0.045, 0.736966, 0.85);         // the shader's g_vAlbedoLevels
 const vec3 METALLIC_LEVELS = vec3(0.45, 0.736966, 0.92);        // g_vMetallicAlbedoLevels
 const vec3 DARK_METALLIC_LEVELS = vec3(0.1, 0.736966, 0.92);    // g_vDarkMetallicAlbedoLevels
@@ -364,8 +389,16 @@ void main() {
   if (uRoughMetalSrgb) rm.rgb = linearToSrgb(rm.rgb);
   vec3 encodedNormal = texture(tNormal, vUv).rgb;
   if (uNormalSrgb) encodedNormal = linearToSrgb(encodedNormal);
-  float roughness = uLayout == 1 ? encodedNormal.b : rm.r;
+  float roughness = uLayout == 1 || uLayout == 4 ? encodedNormal.b : rm.r;
   float metalness = rm.g;
+  if (uLayout == 4) {
+    if (encodedNormal.b <= 0.0) roughness = 0.6;  // a two-channel normal map: no roughness in it
+    metalness = uMetal.x > 0.5 ? rm.g : uMetal.y;
+  }
+  if (uDecal) {
+    vec4 decal = texture(tDecal, vUv2);
+    albedo = mix(albedo, decal.rgb, decal.a);
+  }
   if (uLayout == 2) {  // csgo_weapon: g_fTextureRoughnessContrast / Brightness, g_vMetalnessRemapRange
     roughness = clamp(((roughness - 0.5) * uRoughMetal.x + 0.5) * uRoughMetal.y, 0.0, 1.0);
     metalness = mix(uRoughMetal.z, uRoughMetal.w, metalness);
@@ -432,7 +465,7 @@ void main() {
       float angle = place.w * 6.2831802, cs = cos(angle), sn = sin(angle);
       vec2 suv = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + 0.5;
       if (clamp(suv, 0.0, 1.0) != suv) continue;
-      vec3 layer = vec3(suv, float(i));
+      vec3 layer = vec3(suv, float(i + uStickerBase));
       vec4 col = texture(tStickerColor, layer, -1.0);
       float rawAlpha = col.a;
       float coverage = clamp(rawAlpha * 12.75, 0.0, 1.0) * allowed;
@@ -455,7 +488,7 @@ void main() {
         float gMask = 1.0 - sfxG.a;
         if (gMask > 0.0) {
           vec2 guv = suv * look.w * 1.75;
-          vec4 flake = texture(tStickerGlitter, vec3(guv, float(i)));
+          vec4 flake = texture(tStickerGlitter, vec3(guv, float(i + uStickerBase)));
           vec3 fn = decodeStickerNormal(flake.xy);
           vec3 w = fn * fn.z;
           vec3 fN = normalize(t * w.x + b * w.y + ng * w.z);
@@ -486,6 +519,7 @@ void main() {
       } else if (metallic) {
         c = mix(c, vec3(dot(c, LUMA)), look.z) * tint * (legacyTint ? look.x : 1.0);
       }
+      if ((flags & 512) != 0) c *= tint;  // a graffiti: its tint
       vec3 sEmissive = selfIllum ? c * nr.w * 2.0 : vec3(0.0);
       if (holo) {
         vec3 hm = texture(tStickerSfx, layer, -1.0).rgb;
@@ -495,7 +529,7 @@ void main() {
             float h = float(textureSize(tStickerSpectrum, 0).y);
             huv.y = clamp(huv.y, 0.5 / h, 1.0 - 0.5 / h);
           }
-          vec3 spec = texture(tStickerSpectrum, vec3(huv, float(i)), -1.0).rgb;
+          vec3 spec = texture(tStickerSpectrum, vec3(huv, float(i + uStickerBase)), -1.0).rgb;
           float lum = dot(clamp(spec * look.y, 0.0, 1.0), LUMA);
           c = mix(c, pbrFit(spec, lum, max(spec.r, max(spec.g, spec.b)), HOLO_LEVELS.x, HOLO_LEVELS, look.y), hm.x);
           sMetal *= 1.0 - hm.x;
@@ -871,6 +905,10 @@ export class WeaponRenderer {
     const units = { tAlbedo: 0, tRoughMetal: 1, tNormal: 2, tOcclusion: 3, tTintMask: 4, tGlitter: 5, tSelfIllum: 6 };
     for (const [name, unit] of Object.entries(units)) gl.uniform1i(uniforms[name].location, unit);
     // stickers: units 8-14 (samplers of different types may not share a unit, even unused)
+    gl.uniform1i(uniforms.tDecal.location, 15);
+    gl.uniform1i(uniforms.tBones.location, 16);  // vertex shader only
+    // meshes without bones leave aJoints disabled: its generic value must be an integer one
+    gl.vertexAttribI4ui(5, 0, 0, 0, 0);
     const stickerUnits = { tStickerInputs: 8, tStickerScratches: 9, tStickerColor: 10, tStickerNR: 11, tStickerSfx: 12,
       tStickerSpectrum: 13, tStickerGlitter: 14 };
     for (const [name, unit] of Object.entries(stickerUnits)) if (uniforms[name]) gl.uniform1i(uniforms[name].location, unit);
@@ -913,12 +951,25 @@ export class WeaponRenderer {
       }
       setUniform(gl, uniforms.uZBias, part.zBias ?? 0);
       gl.uniformMatrix4fv(uniforms.uModel.location, false, part.model ?? IDENTITY);
+      setUniform(gl, uniforms.uSkinned, Boolean(part.bones && part.primitive.skinned));
+      if (part.bones && part.primitive.skinned) {
+        gl.activeTexture(gl.TEXTURE16);
+        gl.bindTexture(gl.TEXTURE_2D, part.bones);
+      }
+      setUniform(gl, uniforms.uMetal, part.metal ?? [1, 0]);
+      setUniform(gl, uniforms.uDecal, Boolean(part.textures.decal));
+      if (part.textures.decal) {
+        gl.activeTexture(gl.TEXTURE15);
+        gl.bindTexture(gl.TEXTURE_2D, part.textures.decal);
+        gl.bindSampler(15, part.sampler);
+      }
       setUniform(gl, uniforms.uSelfIllum, part.selfIllum ?? 0);
       setUniform(gl, uniforms.uAlphaTest, part.alphaTest ?? 0);
       setUniform(gl, uniforms.uPearlescentScale, part.pearlescentScale ?? 0);
       setUniform(gl, uniforms.uIridescence, part.iridescence ?? [0, 0, 0]);
       const ps = st && part.stickers;  // this part's sticker uniforms (engine.js stickerUniforms)
       setUniform(gl, uniforms.uStickerCount, ps ? ps.count : 0);
+      setUniform(gl, uniforms.uStickerBase, ps?.base ?? 0);
       if (ps) {
         gl.activeTexture(gl.TEXTURE8);
         gl.bindTexture(gl.TEXTURE_2D, ps.inputs);
@@ -934,6 +985,6 @@ export class WeaponRenderer {
     };
     for (const part of parts) drawPart(part);
     gl.bindVertexArray(null);
-    for (let unit = 0; unit < 15; unit++) gl.bindSampler(unit, null);
+    for (let unit = 0; unit < 16; unit++) gl.bindSampler(unit, null);
   }
 }

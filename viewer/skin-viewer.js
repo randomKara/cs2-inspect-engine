@@ -142,7 +142,7 @@ class SkinViewer extends HTMLElement {
     const item = inspect ? itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")) : this.item;
     const start = performance.now();
     const loaded = this.engine.item;
-    const sameModel = loaded && loaded.weapon === item.weapon && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
+    const sameModel = loaded && loaded.weapon === item.weapon && item.weapon !== "@card" && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
       && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? []);  // a charm is a model: a new load
     if (sameModel) {
       // Changes in quick succession (a slider being dragged) are painted as drafts; the last one

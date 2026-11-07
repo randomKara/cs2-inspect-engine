@@ -19,9 +19,10 @@ class Weapon:
     weapon_length: float      # paint_data WeaponLength
     camera_angles: list = None   # inventory icon camera (pitch, yaw, roll), degrees
     camera_offset: list = None   # inventory icon camera offset
-    kind: str = "weapon"         # "weapon" | "gloves" | "charm"
+    kind: str = "weapon"         # "weapon" | "gloves" | "charm" | "case" | "collectible" | "musickit" | "agent"
     charm_id: int = None         # charms: keychain definition index (inspect links: keychains[0].stickerId)
     material: str = None         # charms: material replacing the model's own (workshop charms)
+    music_index: int = None      # music kits: their index (inspect links: musicIndex; defindex 1314)
 
 
 @dataclass
@@ -43,7 +44,7 @@ class StickerKit:
     name: str                 # cologne2014_cloud9_holo
     display_name: str         # Cloud9 (Holo) | Cologne 2014
     material: str             # stickers/cologne2014/cloud9_holo.vmat (patches: patches/...)
-    kind: str = "sticker"     # "sticker" | "patch"
+    kind: str = "sticker"     # "sticker" | "patch" | "graffiti"
     rarity: str = ""
 
 
@@ -68,6 +69,7 @@ _GLOVE_PREFIXES = [
 
 # Every charm is the item "keychain" (defindex 1355); the charm itself is in the keychain slot.
 CHARM_DEFINDEX = 1355
+MUSIC_KIT_DEFINDEX = 1314
 
 
 def _number_list(text):
@@ -75,15 +77,20 @@ def _number_list(text):
 
 
 class Catalog:
-    def __init__(self, items_game_path, english_path):
+    def __init__(self, items_game_path, english_path, model_exists=None):
         self.game = keyvalues.load(items_game_path)["items_game"]
         tokens = keyvalues.load(english_path)
         tokens = next(iter(tokens.values()))["Tokens"]
         self.tokens = {k.lower(): v for k, v in tokens.items()}
         self.weapons = self._read_weapons()
         self.weapons.update(self._read_charms())
+        if model_exists:
+            self.weapons.update(self._read_display_items(model_exists))
         self.paint_kits = self._read_paint_kits()
         self.sticker_kits = self._read_sticker_kits()
+        # graffiti tints: id -> sRGB hex (inspect links: stickers[0].tintId)
+        self.graffiti_tints = {int(t["id"]): t["hex_color"] for t in self.game.get("graffiti_tints", {}).values()
+                               if isinstance(t, dict) and "id" in t}
         self._link_pairs()
 
     def text(self, token):
@@ -166,8 +173,46 @@ class Catalog:
                 defindex=CHARM_DEFINDEX, name=entry["name"],
                 display_name=self.text(merged.get("loc_name", entry["name"])),
                 model=model, uv_scale=1.0, weapon_length=36.0, kind="charm",
-                charm_id=int(index), material=merged.get("keychain_material"))
+                charm_id=int(index), material=merged.get("keychain_material") if merged.get("keychain_material") not in (None, "", "none") else None)
         return charms
+
+    def _read_display_items(self, model_exists):
+        """Items the game shows as a model of their own in its inspect view: cases (model_player),
+        coins, pins, trophies (their "pedestal display model", else the model named like their
+        inventory image), music kits (music_definitions) and agents (model_player under agents/).
+        Named item_<defindex> (musickit_<index> for music kits)."""
+        out = {}
+        for defindex, entry in self.game["items"].items():
+            if not defindex.isdigit() or entry.get("name", "").startswith("weapon_"):
+                continue
+            item = self._resolved(entry)
+            if "hands_paintable" in self._prefab_chain(entry):
+                continue
+            player = item.get("model_player", "")
+            pedestal = item.get("attributes", {}).get("pedestal display model")
+            pedestal = pedestal.get("value") if isinstance(pedestal, dict) else pedestal
+            image = item.get("image_inventory", "")
+            guess = f"models/inventory_items/{image.split('/')[-1]}.vmdl" if image else None
+            if player.startswith("agents/models/"):
+                model, kind = player, "agent"
+            elif player.startswith("models/props/crates/"):
+                model, kind = player, "case"
+            elif pedestal and model_exists(pedestal):
+                model, kind = pedestal, "collectible"
+            elif guess and model_exists(guess):
+                model, kind = guess, "collectible"
+            else:
+                continue
+            name = f"item_{defindex}"
+            out[name] = Weapon(defindex=int(defindex), name=name, display_name=self.text(item.get("item_name", entry.get("name", name))),
+                               model=model, uv_scale=1.0, weapon_length=36.0, kind=kind)
+        for index, entry in self.game.get("music_definitions", {}).items():
+            model = entry.get("pedestal_display_model") if index.isdigit() else None
+            if model and model_exists(model):
+                name = f"musickit_{index}"
+                out[name] = Weapon(defindex=MUSIC_KIT_DEFINDEX, name=name, display_name=self.text(entry.get("loc_name", name)),
+                                   model=model, uv_scale=1.0, weapon_length=36.0, kind="musickit", music_index=int(index))
+        return out
 
     def _read_paint_kits(self):
         rarity = self.game.get("paint_kits_rarity", {})
@@ -191,7 +236,10 @@ class Catalog:
         for index, entry in self.game.get("sticker_kits", {}).items():
             if not index.isdigit() or int(index) == 0:
                 continue
-            if entry.get("sticker_material"):
+            if entry.get("sticker_material") and entry.get("name", "").startswith("spray_"):
+                # graffiti: a texture of its own, no material (sprayed by the game, tinted)
+                material, kind = f"materials/decals/sprays/{entry['sticker_material']}.vtex", "graffiti"
+            elif entry.get("sticker_material"):
                 material, kind = f"stickers/{entry['sticker_material']}.vmat", "sticker"
             elif entry.get("patch_material"):
                 material, kind = f"patches/{entry['patch_material']}.vmat", "patch"

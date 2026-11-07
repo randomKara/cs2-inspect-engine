@@ -4,7 +4,7 @@
  */
 
 const COUNT = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
-const LOCATIONS = { POSITION: 0, NORMAL: 1, TANGENT: 2, TEXCOORD_0: 3, TEXCOORD_1: 4 };
+const LOCATIONS = { POSITION: 0, NORMAL: 1, TANGENT: 2, TEXCOORD_0: 3, TEXCOORD_1: 4, JOINTS_0: 5, WEIGHTS_0: 6 };
 
 export function parseGlb(buffer) {
   const view = new DataView(buffer);
@@ -37,7 +37,8 @@ export function uploadGlb(gl, buffer) {
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(location);
-      gl.vertexAttribPointer(location, COUNT[acc.type], acc.componentType, !!acc.normalized, bv.byteStride ?? 0, 0);
+      if (name === "JOINTS_0") gl.vertexAttribIPointer(location, COUNT[acc.type], acc.componentType, bv.byteStride ?? 0, 0);
+      else gl.vertexAttribPointer(location, COUNT[acc.type], acc.componentType, !!acc.normalized, bv.byteStride ?? 0, 0);
     }
     const { acc, bytes } = accessor(prim.indices);
     const ibo = gl.createBuffer();
@@ -71,6 +72,7 @@ export function uploadGlb(gl, buffer) {
       material: material.name,
       role: material.extras?.role ?? "plain",
       stickerUv: prim.attributes.TEXCOORD_1 !== undefined,  // where stickers are projected (csgo_weapon)
+      skinned: prim.attributes.JOINTS_0 !== undefined,     // agents: drawn posed by their bones
       bounds: { min: position.min, max: position.max },
       surface: { area, centroid: area > 0 ? centroid.map(v => v / area) : position.min.map((v, k) => (v + position.max[k]) / 2) },
     };

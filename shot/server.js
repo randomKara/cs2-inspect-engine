@@ -134,6 +134,13 @@ function shotParams(query) {
   if (query.has("span")) params.span = num("span", 1, 0.05, 20);
   // debug view: 1 albedo, 2 roughness, 3 metalness, 4 normals, 5 invalid colors: NaN red, negative green (for checking a port)
   if (query.has("debug")) params.debug = Math.round(num("debug", 0, 0, 5));
+  // the "equipped" view: an agent holding the item (agent=item_<defindex>), in a pose (poses/index.json)
+  const agent = query.get("agent");
+  if (agent && !/^item_\d+$/.test(agent)) throw new RangeError("agent must be item_<defindex>");
+  const pose = query.get("pose");
+  if (pose && !/^[a-z0-9_]+$/.test(pose)) throw new RangeError("bad pose name");
+  if (agent) params.agent = agent;
+  if (pose) params.pose = pose;
   if (query.get("inspect")) return { ...params, inspect: query.get("inspect") };
   const weapon = query.get("weapon");
   if (!weapon || !/^[a-z0-9_]+$/.test(weapon)) throw new RangeError("weapon (e.g. weapon_ak47) or inspect is required");
