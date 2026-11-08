@@ -295,6 +295,7 @@ function charmMatrix(frame, keychain) {
 const GENERIC_SHADERS = new Set(["csgo_vertexlitgeneric", "csgo_complex", "csgo_generic_blend", "generic"]);
 
 const UPRIGHT_KINDS = new Set(["case", "collectible", "musickit", "agent"]);
+const names = index => Object.keys(index);
 
 /** Column-major 4x4 of a translation and a quaternion: [tx, ty, tz, qx, qy, qz, qw]. */
 function trsColumns([tx, ty, tz, x, y, z, w]) {
@@ -345,8 +346,13 @@ function poseWorlds(skeleton, pose = {}) {
 
 // The buy menu pose of each weapon (poses/<team>_buymenu_<key>...): keys that differ from the
 // weapon's name. Knives and the rest fall back to the main menu idles of their class.
-const BUY_POSE_KEYS = { ak47: "ak", glock: "glock18", cz75a: "cz75", m4a1_silencer: "m4a1", m4a1: "m4a4", galilar: "galilar",
-  mp5sd: "mp5sd", sawedoff: "sawedoff", hkp2000: "hkp2000", usp_silencer: "usp_silencer", taser: "taser" };
+// Keys tried in order; a weapon without a pose of its own takes one of its class.
+const BUY_POSE_KEYS = { ak47: ["ak"], glock: ["glock18"], cz75a: ["cz75"], m4a1_silencer: ["m4a1"], m4a1: ["m4a4", "m4a1"],
+  revolver: ["revolver"], sg556: ["sg556"], aug: ["aug"], famas: ["famas"], galilar: ["galilar"], ssg08: ["ssg08", "awp"],
+  scar20: ["scar20", "g3sg1"], g3sg1: ["g3sg1", "scar20"], mag7: ["mag7"], sawedoff: ["sawedoff", "nova"] };
+const CLASS_POSES = [[/^(mp7|mp9|mp5sd|p90|bizon|ump45|mac10)$/, "mp7"], [/^(nova|xm1014|mag7|sawedoff)$/, "nova"],
+  [/^(m249|negev)$/, "m249"], [/^(awp|ssg08|scar20|g3sg1)$/, "awp"], [/^(glock|hkp2000|usp_silencer|p250|fiveseven|tec9|cz75a|deagle|revolver|elite|taser)$/, "deagle"],
+  [/./, "ak"]];
 
 const MAX_ZOOM = 12;
 
@@ -483,7 +489,8 @@ export class SkinEngine {
     } else if (agent) {
       parts.push(...await this.equip(weapon, weaponData, parts, agent, pose));
     }
-    const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
+    const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null)
+      || (this.item.agent ?? null) !== (anim ? null : agent ?? null) || Boolean(this.item.anim) !== Boolean(anim);  // a new view: framed anew
     this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
       stickers: stickerList(stickers), keychains: keychains ?? [], agent: anim ? null : agent ?? null, pose: pose ?? null, anim,
       patches: stickerList(patches).slice(0, 3),
@@ -579,13 +586,15 @@ export class SkinEngine {
   async poseFor(weapon, team) {
     const index = await this.fetchJson("poses/index.json");
     const base = weapon.replace(/^weapon_/, "");
-    const key = BUY_POSE_KEYS[base] ?? base;
-    const names = Object.keys(index);
-    const buy = names.filter(n => n.startsWith(`${team}_buymenu_${key}`)).sort().pop()
-      ?? names.filter(n => n.startsWith(`sh_buymenu_${key}`)).sort().pop();
-    if (buy) return buy;
     const knife = weapon.startsWith("weapon_knife") || weapon === "weapon_bayonet";
-    return knife ? `${team}_main_menu_knife_idle` : team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle";
+    if (knife) return names(index).includes("sh_buymenu_knife") ? "sh_buymenu_knife" : `${team}_main_menu_knife_idle`;
+    const keys = [...(BUY_POSE_KEYS[base] ?? [base]), CLASS_POSES.find(([re]) => re.test(base))[1]];
+    for (const key of keys) {
+      const buy = names(index).filter(n => n === `${team}_buymenu_${key}` || n.startsWith(`${team}_buymenu_${key}_0`)).sort().pop()
+        ?? names(index).filter(n => n.startsWith(`sh_buymenu_${key}`)).sort().pop();
+      if (buy) return buy;
+    }
+    return team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle";
   }
 
   /**
@@ -998,7 +1007,7 @@ export class SkinEngine {
     const unit = i => [0, 1, 2].map(k => (k === i ? 1 : 0));
     const centre = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
     const [thin, mid] = [0, 1, 2].sort((a, b) => size[a] - size[b]);
-    const view = this.item.weaponData.view;
+    const view = this.item.agent ? null : this.item.weaponData.view;  // held: the agent is framed
     if (view) {
       // items the pipeline posed (gloves, charms, dual pistols) carry their camera
       this.orbit.front = view.front;
