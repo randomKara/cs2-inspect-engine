@@ -271,6 +271,7 @@ class SkinViewer extends HTMLElement {
       // things move, and back up when the GPU keeps up.
       if (last !== null) {
         const dt = now - last;
+        this.frameMs = this.frameMs ? this.frameMs * 0.9 + dt * 0.1 : dt;  // smoothed, for stats
         slow = dt > 24 ? slow + 1 : 0;
         fast = dt < 18 ? fast + 1 : 0;
         if (slow >= 6 && this.scale > 0.5) { this.setScale(this.scale * 0.8); slow = 0; }
@@ -284,8 +285,16 @@ class SkinViewer extends HTMLElement {
     requestAnimationFrame(frame);
   }
 
+  /** What the animation achieves: { fps, scale (resolution while moving), pixels, gpu }. */
+  get stats() {
+    const gl = this.engine?.gl;
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    return { fps: this.frameMs ? Math.round(1000 / this.frameMs) : null, scale: this.scale,
+      pixels: this.canvas.width + "x" + this.canvas.height, gpu: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null };
+  }
+
   setScale(scale) {
-    scale = Math.min(1, Math.max(0.5, scale));
+    scale = Math.min(1, Math.max(0.75, scale));
     if (scale === this.scale) return;
     this.scale = scale;
     this.resize();

@@ -216,6 +216,10 @@ without a clip of their own take their class's (M4A1-S: the M4A4's, USP-S: the P
 Verified 2026-11-08 against the game (de_dust2 with bots, the AK-47 and P2000 inspects filmed on
 the rig): an overlay of the game's frame and ours at the same time of the clip matches to a few
 pixels (hands, fingers, weapon). A clip plays once and holds its last frame, as the game does.
+Clips are sampled at 30 frames per second; between two frames the bones are interpolated
+(translations lerped, rotations nlerped), so the motion stays smooth at 60 Hz and above. The
+gloves' view widens the game's framing (which crops the right glove) so that both gloves stay
+in view for the whole clip (37.5° vertical, same eye).
 
 ## Liquid (csgo_simple_liquid)
 

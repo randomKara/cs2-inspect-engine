@@ -314,6 +314,17 @@ function mulColumns(a, b) {
   return out;
 }
 
+/** Between two local transforms [tx, ty, tz, qx, qy, qz, qw]: translations lerped, rotations nlerped. */
+function blendTrs(a, b, k) {
+  const sign = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6] < 0 ? -1 : 1;
+  const out = new Array(7);
+  for (let j = 0; j < 3; j++) out[j] = a[j] + (b[j] - a[j]) * k;
+  for (let j = 3; j < 7; j++) out[j] = a[j] + (sign * b[j] - a[j]) * k;
+  const l = Math.hypot(out[3], out[4], out[5], out[6]);
+  for (let j = 3; j < 7; j++) out[j] /= l;
+  return out;
+}
+
 const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -391,10 +402,12 @@ const VIEWMODEL_OFFSET = [1, 1, -1];
 const SHARED_ARMS = /^characters\/models\/shared\/arms\//;  // an agent's default gloves and bare arms
 // the gloves' inspect: the game shows it through the "cam_gloves" camera of its inspect scenes
 // (maps/warehouse_vanity: vertical FOV 40 at an aspect of 1.064, i.e. 24.5 degrees vertical on a
-// 16:9 screen); its place relative to the arms was fitted on the game's frames (2026-11-08,
-// Driver Gloves inspected in CS2, fingertips and thumbs within ~8 px at 1280x720). Viewmodel
-// frame (glTF axes), inches.
-const GLOVES_CAMERA = { fov: 24.5, position: [2.82, -3.23, -6.93], look: [0.0622, 0.1487, 0.9869], up: [0.1677, 0.9732, -0.1572] };
+// 16:9 screen, looking along [0.0622, 0.1487, 0.9869]); its place relative to the arms was fitted on
+// the game's frames (2026-11-08, Driver and Sport Gloves inspected in CS2, fingertips within ~8 px
+// at 1280x720). The game crops the right glove; here the same eye turns slightly right and widens
+// (37.5 degrees, at least that wide horizontally as at 16:9) so that both gloves stay in view for
+// the whole clip. Viewmodel frame (glTF axes), inches.
+const GLOVES_CAMERA = { fov: 37.5, aspect: 16 / 9, position: [2.82, -3.23, -6.93], look: [-0.2219, 0.0706, 0.9725], up: [0.1677, 0.9732, -0.1572] };
 
 export class SkinEngine {
   /**
@@ -806,10 +819,11 @@ export class SkinEngine {
     const { header, data } = anim;
     const n = header.bones.length;
     const world = new Array(n);
+    const f0 = Math.floor(frame), f1 = Math.min(header.frames - 1, f0 + 1), k = frame - f0;
     const of = i => {
       if (!world[i]) {
-        const o = (frame * n + i) * 7;
-        const local = trsColumns(data.subarray(o, o + 7));
+        const a = data.subarray((f0 * n + i) * 7, (f0 * n + i) * 7 + 7);
+        const local = trsColumns(k > 0 && f1 !== f0 ? blendTrs(a, data.subarray((f1 * n + i) * 7, (f1 * n + i) * 7 + 7), k) : a);
         const p = header.parents[i];
         world[i] = p >= 0 ? mulColumns(of(p), local) : local;
       }
@@ -1323,13 +1337,19 @@ export class SkinEngine {
       // 2026-11-08): the FOV is horizontal at 4:3; the offsets move the viewmodel right, forward
       // and down by inches, i.e. the eye the other way (glTF: x left, y up, z forward)
       const gloves = this.item.anim.gloves ? GLOVES_CAMERA : null;
-      const fov = gloves ? (gloves.fov * Math.PI) / 180 : 2 * Math.atan(Math.tan((60 * Math.PI) / 360) * 0.75);
+      // the gloves keep their width on screens narrower than 16:9
+      const fov = gloves ? 2 * Math.atan(Math.tan((gloves.fov * Math.PI) / 360) * Math.max(1, gloves.aspect / aspect))
+        : 2 * Math.atan(Math.tan((60 * Math.PI) / 360) * 0.75);
       const position = gloves ? gloves.position.map(v => v * INCH) : [VIEWMODEL_OFFSET[0] * INCH, -VIEWMODEL_OFFSET[2] * INCH, -VIEWMODEL_OFFSET[1] * INCH];
       const look = gloves ? gloves.look : [0, 0, 1];
       const up = gloves?.up ?? [0, 1, 0], forward = vec3.scale(look, -1), right = vec3.normalize(vec3.cross(up, forward));
       const tanUp = Math.tan(fov / 2);
-      return { viewProjection: multiply(perspective(fov, aspect, 0.01, 10), lookAt(position, vec3.add(position, look), up)), position,
-        basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop: { x: 0, y: 0, zoom: 1 } };
+      // zoomed with the wheel: a part of the view, as for items (zoomAt)
+      const crop = this.orbit.crop ?? { x: 0, y: 0, zoom: 1 };
+      const z = crop.zoom;
+      const lens = multiply([z, 0, 0, 0, 0, z, 0, 0, 0, 0, 1, 0, -crop.x * z, -crop.y * z, 0, 1], perspective(fov, aspect, 0.01, 10));
+      return { viewProjection: multiply(lens, lookAt(position, vec3.add(position, look), up)), position,
+        basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop };
     }
     const { distance, target } = this.orbit;
     const { forward, right, up } = this.basis();
@@ -1381,7 +1401,8 @@ export class SkinEngine {
     const anim = this.item.anim;
     if (anim) {  // the inspect animation at inspectTime (played once, then held), or at a fixed frame (screenshots)
       const h = anim.header;
-      const frame = this.inspectFrame ?? Math.floor((this.inspectTime ?? 0) * h.fps);
+      // between two of the clip's frames (30 per second): the motion stays smooth at any frame rate
+      const frame = this.inspectFrame ?? (this.inspectTime ?? 0) * h.fps;
       this.poseInspect(anim, Math.max(0, Math.min(h.frames - 1, frame)));
     }
     // parts still being painted (a newer prepare() took over) are not drawn yet; the StatTrak

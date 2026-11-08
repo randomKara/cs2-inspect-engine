@@ -30,6 +30,8 @@
   .iconsel select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
   .tools button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   .tools button:disabled { opacity: 0.35; cursor: default; }
+  #stats { position: absolute; left: 16px; top: 12px; z-index: 2; font: 12px ui-monospace, monospace; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; white-space: pre; }
   .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); color: var(--muted); font-size: 12px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; pointer-events: none; }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
@@ -95,6 +97,8 @@
 <div class="stage">
   <skin-viewer id="viewer" assets="../assets/"></skin-viewer>
   <div class="tools">
+    <button id="itemBtn" type="button" title="The item alone" aria-pressed="true" aria-label="The item alone">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
     <button id="equip" type="button" title="Held by an agent" aria-pressed="false" aria-label="Held by an agent">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7m0 0l-3 6m3-6l3 6M7 11h10"/></svg></button>
     <button id="fpBtn" type="button" title="Inspect in first person (F)" aria-pressed="false" aria-label="Inspect in first person">
@@ -285,6 +289,7 @@ function apply() {
   showGloves();
   $("glovesLabel").hidden = v === "item" || it?.kind !== "weapon";
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
+  $("itemBtn").setAttribute("aria-pressed", v === "item");
   $("equip").setAttribute("aria-pressed", v === "equipped");
   $("fpBtn").setAttribute("aria-pressed", v === "fp");
   $("equip").disabled = !holdable();
@@ -456,7 +461,8 @@ function setView(v) {
   if (state.agent) viewer.preloadAgent(state.agent);
   apply();
 }
-$("equip").addEventListener("click", () => setView(view() === "equipped" ? "item" : "equipped"));
+$("itemBtn").addEventListener("click", () => setView("item"));
+$("equip").addEventListener("click", () => setView("equipped"));
 $("fpBtn").addEventListener("click", () => setView("fp"));
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
@@ -585,6 +591,15 @@ state.gloves = parseGloves(url.get("gloves"));
 const bgFromUrl = url.get("bg");
 if (bgFromUrl) setBackground(bgFromUrl);
 if (url.get("ui") === "none") document.body.classList.add("ui-none");
+if (url.get("stats")) {  // ?stats=1: frame rate, resolution and GPU, to check a machine
+  const box = document.createElement("div");
+  box.id = "stats";
+  document.querySelector(".stage").append(box);
+  setInterval(() => {
+    const st = viewer.stats;
+    box.textContent = `${st.fps ?? "–"} fps (while moving)\nresolution ×${st.scale.toFixed(2)} · ${st.pixels}\n${st.gpu ?? "GPU hidden by the browser"}`;
+  }, 500);
+}
 apply();
 tell("ready", { ...publicState(), version: 1 });
 </script>

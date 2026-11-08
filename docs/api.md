@@ -53,8 +53,10 @@ Changing `seed` or `wear` re-paints without loading anything. Attributes set tog
 A new item is painted aside and replaces the one on screen in one go, once complete: the view
 never shows it half loaded (a hand holding nothing, an agent appearing part by part). A new weapon
 or finish appears first with its lighter textures, then at full resolution. While something moves
-(an inspect, a liquid), the resolution goes down when frames take longer than about 24 ms, and back
-up when the GPU keeps up.
+(an inspect, a liquid), the resolution goes down (to 75% at most) when frames take longer than about
+24 ms, and back up when the GPU keeps up. `stats` gives `{ fps, scale, pixels, gpu }` while
+something moves (the preview shows it with `?stats=1`). In first person the wheel zooms into the
+view as for items. The preview's three icons pick the view: the item alone, held by an agent, inspect.
 
 The explorer (`examples/explorer/`) also has a seed grid: it re-paints the loaded item for
 100 seeds and copies each frame into a thumbnail (about 70 ms for 100 seeds on a GTX 1060).
