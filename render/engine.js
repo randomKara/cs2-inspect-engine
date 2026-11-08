@@ -355,6 +355,7 @@ const CLASS_POSES = [[/^(mp7|mp9|mp5sd|p90|bizon|ump45|mac10)$/, "mp7"], [/^(nov
   [/./, "ak"]];
 
 const MAX_ZOOM = 12;
+const VIEWMODEL_OFFSET = [1, 1, -1];  // the game's viewmodel_offset_x, _y, _z (right, forward, up; inches)
 
 export class SkinEngine {
   /**
@@ -382,9 +383,9 @@ export class SkinEngine {
     this.canvas = canvas;
     this.assets = options.assets ?? "assets/";
     this.targetQuality = options.quality && options.quality !== "auto" ? options.quality : defaultQuality();
-    this.quality = options.progressive === false ? this.targetQuality : "low";
+    this.progressive = options.progressive !== false;
+    this.quality = this.progressive ? "low" : this.targetQuality;
     this.onUpgrade = options.onUpgrade ?? null;
-    this.prepareToken = 0;
     this.gl = createContext(canvas, { preserveDrawingBuffer: !!options.preserveDrawingBuffer });
     this.renderer = new WeaponRenderer(this.gl);
     this.cache = new Map();
@@ -428,9 +429,9 @@ export class SkinEngine {
   fetchText(path) { return this.cached(`text:${path}`, () => this.fetchOk(path).then(r => r.text())); }
 
   /** GL texture of a texture reference ({url, small}), decoded off the main thread. */
-  texture(ref, srgb) {
+  texture(ref, srgb, full = false) {
     if (!ref?.url) return Promise.resolve(null);
-    const path = this.quality === "low" && ref.small ? ref.small : ref.url;
+    const path = this.quality === "low" && ref.small && !full ? ref.small : ref.url;
     const key = `${path}:${srgb ? "srgb" : "linear"}`;
     if (!this.textures.has(key)) {
       const promise = this.decode(ref, path, srgb);
@@ -449,6 +450,19 @@ export class SkinEngine {
     return tex;
   }
 
+  /**
+   * Starts downloading what an item needs before it is asked for (its descriptions and mesh),
+   * e.g. while the pointer is over it in a menu. Errors are ignored.
+   */
+  prefetch({ weapon, paint } = {}) {
+    if (!weapon || weapon.startsWith("@")) return;
+    this.fetchJson(`weapons/${weapon}.json`).then(w => {
+      const m = w.models?.hd ?? Object.values(w.models ?? {})[0];
+      if (m?.mesh) return this.mesh(m.mesh);
+    }).catch(() => {});
+    if (paint) this.fetchJson(`paints/${paint}.json`).catch(() => {});
+  }
+
   async mesh(path) {
     return this.cached(`mesh:${path}`, async () => uploadGlb(this.gl, await (await this.fetchOk(path)).arrayBuffer()));
   }
@@ -458,6 +472,9 @@ export class SkinEngine {
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
    */
   async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex, patches }) {
+    // a new weapon or finish is shown first with its lighter textures, then upgraded (both
+    // swapped in whole): it appears as soon as possible
+    if (this.progressive && this.item && (this.item.weapon !== weapon || this.item.paint !== paint)) this.quality = "low";
     const [weaponData, paintData] = await Promise.all([
       weapon === "@card" ? this.cardItem(stickerList(stickers)[0])
         : weapon === "@icon" ? this.iconItem(defindex) : this.fetchJson(`weapons/${weapon}.json`),
@@ -491,11 +508,17 @@ export class SkinEngine {
     }
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null)
       || (this.item.agent ?? null) !== (anim ? null : agent ?? null) || Boolean(this.item.anim) !== Boolean(anim);  // a new view: framed anew
-    this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
+    const item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
       stickers: stickerList(stickers), keychains: keychains ?? [], agent: anim ? null : agent ?? null, pose: pose ?? null, anim,
-      patches: stickerList(patches).slice(0, 3),
+      armsAgent: anim ? agent ?? null : null,
+      patches: stickerList(patches).slice(0, 3), bank: (this.item?.bank ?? 0) ^ 1,
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
-    await Promise.all([this.prepare(), this.prepareStickers()]);
+    // painted aside: the item on screen stays (and keeps moving) until this one is complete
+    this.loading = item;
+    const [painted] = await Promise.all([this.prepare(item), this.prepareStickers(item)]);
+    if (this.loading !== item || !painted) return this.item;  // a newer load took over
+    this.loading = null;
+    this.item = item;
     if (first) this.frame();
     this.render();
     if (this.quality !== this.targetQuality) this.upgrade();
@@ -582,6 +605,21 @@ export class SkinEngine {
     return { texture, world: Object.fromEntries(skeleton.bones.map((n, i) => [n, world[i]])) };
   }
 
+  /**
+   * Downloads an agent whole, at full resolution: its body and first-person arms (meshes and
+   * textures), so that showing it, equipped or in first person, is then immediate. Resolves when done.
+   */
+  preloadAgent(name) {
+    return this.cached(`agent:${name}`, async () => {
+      const data = await this.fetchJson(`weapons/${name}.json`);
+      const slots = ["g_tColor", "g_tMetalness", "g_tNormal", "g_tAmbientOcclusion", "g_tTintMask", "g_tSelfIllumMask"];
+      await Promise.all(Object.values(data.models ?? {}).filter(m => m.mesh).map(m => Promise.all([
+        this.mesh(m.mesh),
+        ...m.parts.flatMap(part => slots.map(k => this.texture(part.target?.[k], k === "g_tColor", true))),
+      ])));
+    });
+  }
+
   /** The pose an agent holds a weapon in: its buy menu pose, else its class's main menu idle. */
   async poseFor(weapon, team) {
     const index = await this.fetchJson("poses/index.json");
@@ -624,7 +662,8 @@ export class SkinEngine {
    */
   async inspectAnimation(weapon, weaponData, weaponParts, clip, agentName) {
     const index = await this.fetchJson("inspects/index.json").catch(() => null);
-    const name = typeof clip === "string" ? clip : index?.weapons?.[weapon]?.[0];
+    // a clip of another weapon (the page kept it while the weapon changed): this one's first
+    const name = typeof clip === "string" && index?.weapons?.[weapon]?.includes(clip) ? clip : (await this.inspectClips(weapon))[0]?.name;
     const own = weaponData.weaponBone;  // gloves have none: they follow the hands' bones
     if (!name || !index?.clips?.[name] || (!own && weaponData.kind !== "gloves")) return null;
     const header = await this.fetchJson(index.clips[name]);
@@ -645,7 +684,7 @@ export class SkinEngine {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       const gloves = weaponData.kind === "gloves";  // inspecting gloves: the agent's own are replaced
       // sleeves included: drawn with back faces culled, as the game does (the camera sits inside their tube)
-      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true, cull: true }))
+      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true, cull: /sleeve/.test(part.material) }))
         .filter(p => !(gloves && p.info.material.includes("/glove_")));
     }
     for (const p of weaponParts) p.held = true;
@@ -831,7 +870,7 @@ export class SkinEngine {
   async upgrade() {
     const item = this.item;
     this.quality = this.targetQuality;
-    await this.prepare();
+    await this.prepare(item);
     if (this.item !== item) return;  // another item was loaded meanwhile
     this.render();
     this.onUpgrade?.(this.item);
@@ -862,8 +901,7 @@ export class SkinEngine {
    * The item's stickers: their materials (stickers/<id>.json), their textures as layers of
    * texture arrays (one layer per sticker, render/weapon.js), and each csgo_weapon part's values.
    */
-  async prepareStickers() {
-    const item = this.item;
+  async prepareStickers(item = this.item) {
     // the item's own stickers, then the sticker sealed in a slab hung on it (its own layer)
     const own = item.stickers;
     const slab = item.parts.some(p => p.attached && p.info.target?.F_STICKERS) && item.keychains?.[0]?.wrappedSticker
@@ -871,7 +909,7 @@ export class SkinEngine {
     const patches = item.patches ?? [];
     const stickers = [...own, ...slab, ...patches];
     if (!stickers.length) {
-      this.renderer.stickers = null;
+      item.stickerState = null;
       for (const part of item.parts) part.stickers = null;
       return;
     }
@@ -891,7 +929,7 @@ export class SkinEngine {
         glitter: createTextureArray(gl, glitter),
       };
     });
-    if (item !== this.item) return;
+    if (item !== this.item && item !== this.loading) return;
     let scratches = null;
     const tints = data.some(d => d?.kind === "graffiti") ? await this.fetchJson("stickers/tints.json") : {};
     await Promise.all(item.parts.map(async part => {
@@ -913,28 +951,35 @@ export class SkinEngine {
         ? { ...stickerUniforms(target, mine, data.slice(base, base + mine.length), slots, tints), inputs: inputs ?? this.defaults.white, base }
         : null;
     }));
-    this.renderer.stickers = { arrays, scratches: scratches ?? this.defaults.white, sampler: this.stickerSampler, count: stickers.length };
+    item.stickerState = { arrays, scratches: scratches ?? this.defaults.white, sampler: this.stickerSampler, count: stickers.length };
   }
 
   /** Runs the paint recipe of each part and the composite passes. */
-  async prepare() {
+  async prepare(item = this.item) {
     // Only the latest call may write: an older one (e.g. a seed change while textures load) stops at its next step.
-    const token = ++this.prepareToken;
-    const current = () => token === this.prepareToken;
-    const { paintData, parts, seed, wear } = this.item;
+    const token = item.prepareToken = (item.prepareToken ?? 0) + 1;
+    const current = () => token === item.prepareToken && (item === this.item || item === this.loading);
+    const { paintData, parts, seed, wear } = item;
     const style = paintData?.style ?? 0;
+    // Every part's new look is applied at once, when all of them are ready: the item on screen
+    // never shows half painted (nor a hand holding nothing while the weapon loads).
+    const staged = [];
     await Promise.all(parts.map(async part => {
+      const next = {};
+      staged.push([part, next]);
       const target = part.info.target;
       if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
+        // agents (their bodies, the first-person arms) are always shown at full resolution
+        const tex = (ref, srgb) => this.texture(ref, srgb, part.agent || part.arms);
         const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum, decal] = await Promise.all([
-          this.texture(target.g_tColor, true), this.texture(target.g_tMetalness, false),
-          this.texture(target.g_tNormal, false), this.texture(target.g_tAmbientOcclusion, false),
-          this.texture(target.g_tTintMask, false), this.texture(target.g_tGlitterNormal, false),
-          this.texture(target.g_tSelfIllumMask, false),
-          target.F_DECAL_TEXTURE && part.primitive.stickerUv ? this.texture(target.g_tDecal, true) : null,
+          tex(target.g_tColor, true), tex(target.g_tMetalness, false),
+          tex(target.g_tNormal, false), tex(target.g_tAmbientOcclusion, false),
+          tex(target.g_tTintMask, false), tex(target.g_tGlitterNormal, false),
+          tex(target.g_tSelfIllumMask, false),
+          target.F_DECAL_TEXTURE && part.primitive.stickerUv ? tex(target.g_tDecal, true) : null,
         ]);
         if (!current()) return;
-        part.textures = {
+        next.textures = {
           albedo: albedo ?? this.defaults.white, roughMetal: roughMetal ?? this.defaults.white,
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
           tintMask: tintMask ?? this.defaults.white, glitter: glitter ?? this.defaults.normal,
@@ -943,18 +988,18 @@ export class SkinEngine {
         };
         const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
         // csgo_weapon's self-illumination (the StatTrak display), alpha test and depth bias
-        part.selfIllum = first(target.F_SELF_ILLUM) ? first(target.g_flSelfIllumBrightness) || 1 : 0;
-        part.alphaTest = first(target.F_ALPHA_TEST) ? first(target.g_flAlphaTestReference) || 0.5 : 0;
-        part.zBias = first(target.g_flZBias);
-        part.roughMetalSrgb = false;
+        next.selfIllum = first(target.F_SELF_ILLUM) ? first(target.g_flSelfIllumBrightness) || 1 : 0;
+        next.alphaTest = first(target.F_ALPHA_TEST) ? first(target.g_flAlphaTestReference) || 0.5 : 0;
+        next.zBias = first(target.g_flZBias);
+        next.roughMetalSrgb = false;
         const shader = part.info.shader ?? "";
-        part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3
+        next.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3
           : GENERIC_SHADERS.has(shader) ? 4 : shader === "unlit" ? 5 : 0;
-        part.metal = [roughMetal ? 1 : 0, first(target.g_flMetalness)];
-        part.adjustments = colorAdjustments(target, part.info.dynamic, part.seed ?? seed);
-        part.liquidValues = part.layout === 3 ? liquidValues(target, part.info.dynamic) : null;  // per view, in render()
-        part.pearlescentScale = part.adjustments.pearlescentScale;
-        part.iridescence = part.adjustments.iridescence;
+        next.metal = [roughMetal ? 1 : 0, first(target.g_flMetalness)];
+        next.adjustments = colorAdjustments(target, part.info.dynamic, part.seed ?? seed);
+        next.liquidValues = next.layout === 3 ? liquidValues(target, part.info.dynamic) : null;  // per view, in render()
+        next.pearlescentScale = next.adjustments.pearlescentScale;
+        next.iridescence = next.adjustments.iridescence;
         return;
       }
 
@@ -981,7 +1026,7 @@ export class SkinEngine {
         const uniforms = shaderUniforms(pass.values, shaders.defaults, shaders.shader);
         if (!current()) return;
         const size = Math.min(cap, pass.resolution || cap);
-        const rt = compositor.target(`${parts.indexOf(part)}:${pass.target}`, size);
+        const rt = compositor.target(`${item.bank}:${parts.indexOf(part)}:${pass.target}`, size);
         compositor.draw(program, uniforms, b => byBinding.get(b), rt);
         rendered[pass.target] = rt.texture;
       }
@@ -992,26 +1037,29 @@ export class SkinEngine {
         : this.texture(material[name]?.texture ? material[name] : target[name], srgb);
       const [normal, occlusion] = await Promise.all([slot("g_tNormal", false), slot("g_tAmbientOcclusion", false)]);
       if (!current()) return;
-      part.textures = {
+      next.textures = {
         albedo: rendered.g_tColor ?? this.defaults.white,
         roughMetal: rendered.g_tMetalness ?? this.defaults.white,
         normal: normal ?? this.defaults.normal,
         occlusion: occlusion ?? this.defaults.white,
       };
       const generated = name => rendered[name] !== undefined && material[name]?.generated !== undefined;
-      part.roughMetalSrgb = true;
-      part.normalSrgb = generated("g_tNormal");
-      part.occlusionSrgb = generated("g_tAmbientOcclusion");
+      next.roughMetalSrgb = true;
+      next.normalSrgb = generated("g_tNormal");
+      next.occlusionSrgb = generated("g_tAmbientOcclusion");
       const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
       // Gloves render with csgo_character: roughness in the normal map, cloth sheen.
-      part.layout = shaders.shader === "csgo_customglove" ? 1 : 0;
-      part.sheenScale = part.layout ? first(material.g_flSheenScale ?? 0.667) : 0;
-      part.pearlescentScale = first(material.g_flPearlescentScale);
-      part.iridescence = first(material.F_IRIDESCENCE)
+      next.layout = shaders.shader === "csgo_customglove" ? 1 : 0;
+      next.sheenScale = next.layout ? first(material.g_flSheenScale ?? 0.667) : 0;
+      next.pearlescentScale = first(material.g_flPearlescentScale);
+      next.iridescence = first(material.F_IRIDESCENCE)
         ? [first(material.g_flIridescentStrength), first(material.g_flIridescentScale), first(material.g_flIridescentHueShift)]
         : [0, 0, 0];
-      part.rolled = result.rolled;
+      next.rolled = result.rolled;
     }));
+    if (!current()) return false;
+    for (const [part, next] of staged) Object.assign(part, next);
+    return true;
   }
 
   // -- camera and drawing ---------------------------------------------------------------------
@@ -1059,6 +1107,7 @@ export class SkinEngine {
     this.orbit.crop = { x: 0, y: 0, zoom: 1 };
     this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
+    this.orbit.margin = this.item.agent ? 1.25 : 1.8;  // a standing agent fills the view's height
     this.fit();
   }
 
@@ -1074,7 +1123,7 @@ export class SkinEngine {
   }
 
   /** Distance at which the box fills the view with a small margin, for the current angles. */
-  fit(margin = 1.8) {
+  fit(margin = this.orbit.margin ?? 1.8) {
     const { right, up, forward } = this.basis();
     const half = this.orbit.size.map(v => v / 2);
     const extent = axis => half.reduce((sum, h, i) => sum + Math.abs(axis[i]) * h, 0);
@@ -1169,10 +1218,14 @@ export class SkinEngine {
     if (this.item?.anim) {
       // first person: the eye at the viewmodel's origin, looking along the game's forward (glTF +z)
       const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-      const fov = (54 * Math.PI) / 180;  // vertical; the game's viewmodel FOV (68) is horizontal at 16:9
-      const position = [0, 0, 0], forward = [0, 0, -1], up = [0, 1, 0], right = vec3.normalize(vec3.cross(up, forward));
+      // the game's defaults (viewmodel_fov 60, viewmodel_offset_x/y/z 1, 1, -1, read in the game
+      // 2026-11-08): the FOV is horizontal at 4:3; the offsets move the viewmodel right, forward
+      // and down by inches, i.e. the eye the other way (glTF: x left, y up, z forward)
+      const fov = 2 * Math.atan(Math.tan((60 * Math.PI) / 360) * 0.75);
+      const position = [VIEWMODEL_OFFSET[0] * INCH, -VIEWMODEL_OFFSET[2] * INCH, -VIEWMODEL_OFFSET[1] * INCH];
+      const forward = [0, 0, -1], up = [0, 1, 0], right = vec3.normalize(vec3.cross(up, forward));
       const tanUp = Math.tan(fov / 2);
-      return { viewProjection: multiply(perspective(fov, aspect, 0.01, 10), lookAt(position, [0, 0, 1], up)), position,
+      return { viewProjection: multiply(perspective(fov, aspect, 0.01, 10), lookAt(position, vec3.add(position, [0, 0, 1]), up)), position,
         basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop: { x: 0, y: 0, zoom: 1 } };
     }
     const { distance, target } = this.orbit;
@@ -1190,6 +1243,26 @@ export class SkinEngine {
     return { viewProjection: multiply(proj, lookAt(position, target, up)), position, basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop };
   }
 
+  /** The length of the loaded inspect animation in seconds (0 without one). */
+  inspectDuration() {
+    const h = this.item?.anim?.header;
+    return h ? (h.frames - 1) / h.fps : 0;
+  }
+
+  /**
+   * The inspect clips of a weapon (inspects/index.json), as [{ name, label }]: the game's
+   * "lookat" variants (a knife often has several), in their order.
+   */
+  async inspectClips(weapon) {
+    const index = await this.fetchJson("inspects/index.json").catch(() => null);
+    const kinds = { draw: "after drawing", transfix: "transfix", transfixcancel: "transfix, cancelled" };
+    return (index?.weapons?.[weapon] ?? []).map(name => {
+      const m = /^lookat0(\d)_(?:(draw|transfix|transfixcancel)_)?/.exec(name);
+      const label = m ? `Inspect ${m[1]}${m[2] ? ` (${kinds[m[2]]})` : ""}` : name;
+      return { name, label, plain: Boolean(m && !m[2]) };
+    }).sort((a, b) => (b.plain - a.plain) || a.name.localeCompare(b.name));
+  }
+
   /** Whether the item moves by itself (a liquid): the page then calls tick() and render() each frame. */
   animated() {
     return Boolean(this.item?.anim || this.item?.parts.some(p => p.liquidValues));
@@ -1203,9 +1276,9 @@ export class SkinEngine {
   render() {
     if (!this.item) return;
     const anim = this.item.anim;
-    if (anim) {  // the inspect animation at the clock (looping), or at a fixed frame (screenshots)
+    if (anim) {  // the inspect animation at inspectTime (played once, then held), or at a fixed frame (screenshots)
       const h = anim.header;
-      const frame = this.inspectFrame ?? Math.floor((this.clock ?? 0) * h.fps) % h.frames;
+      const frame = this.inspectFrame ?? Math.floor((this.inspectTime ?? 0) * h.fps);
       this.poseInspect(anim, Math.max(0, Math.min(h.frames - 1, frame)));
     }
     // parts still being painted (a newer prepare() took over) are not drawn yet; the StatTrak
@@ -1227,6 +1300,7 @@ export class SkinEngine {
     }
     for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(p.seed ?? this.item.seed, view, boneUp);
     this.renderer.time = this.clock ?? 0;
+    this.renderer.stickers = this.item.stickerState ?? null;
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

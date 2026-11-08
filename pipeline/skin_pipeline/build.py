@@ -277,6 +277,26 @@ class Build:
         with open(path, "w") as f:
             json.dump(index, f, separators=(",", ":"))
 
+    def build_thumbs(self, catalog):
+        """thumbs.json {key: [url, width, height]}: the game's inventory images of the items built
+        (catalog.thumbnails), for menus."""
+        index = json.load(open(os.path.join(self.out, "index.json")))
+        paints_of = {}
+        for paint, p in index["paints"].items():
+            for w in p["weapons"]:
+                paints_of.setdefault(w, []).append(paint)
+        images = set(vrf.list_files(self.vpk, "panorama/images/econ/", ["vtex_c"]))
+        thumbs = catalog.thumbnails(sorted(index["weapons"]), lambda n: paints_of.get(n, []), lambda t: t + "_c" in images)
+        self.log(f"{len(thumbs)} inventory images")
+        self.textures.convert(set(thumbs.values()), log=self.log)
+        out = {}
+        for key, texture in sorted(thumbs.items()):
+            entry = self.textures.entry(texture)
+            if entry:
+                out[key] = [entry["files"]["full"], entry["width"], entry["height"]]
+        with open(os.path.join(self.out, "thumbs.json"), "w") as f:
+            json.dump(out, f, separators=(",", ":"))
+
     def build_stickers(self, catalog, ids):
         """Sticker kits (all when ids is "all"): their materials, then their textures."""
         kits = catalog.sticker_kits if ids == "all" else {i: catalog.sticker_kits[i] for i in ids if i in catalog.sticker_kits}
@@ -291,8 +311,17 @@ class Build:
         stickers.write_tints(self.out, catalog.graffiti_tints)
         return data
 
-    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False, agent_names=None, inspect_clips=False):
+    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False, agent_names=None, inspect_clips=False,
+            only_thumbs=False):
         start = time.time()
+        if only_thumbs:
+            self.extract_text()
+            models = set(vrf.list_files(self.vpk, "models/", ["vmdl_c"])) | set(vrf.list_files(self.vpk, "agents/", ["vmdl_c"]))
+            catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"),
+                              model_exists=lambda m: m + "_c" in models)
+            self.build_thumbs(catalog)
+            self.log(f"done in {time.time() - start:.0f}s")
+            return
         if only_stickers:
             self.extract_text()
             catalog = Catalog(os.path.join(self.raw, "scripts/items/items_game.txt"), os.path.join(self.raw, "resource/csgo_english.txt"))
@@ -335,6 +364,7 @@ class Build:
                     json.dump(data, f, separators=(",", ":"))
         self.write_index(catalog, paints, weapon_data)
         self.build_icons(catalog)
+        self.build_thumbs(catalog)
         if sticker_ids:
             self.build_stickers(catalog, sticker_ids)
         self.log(f"done in {time.time() - start:.0f}s")

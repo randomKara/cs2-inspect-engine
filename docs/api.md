@@ -25,7 +25,9 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `inspect` | an inspect link carrying the item data; replaces weapon, paint, seed and wear |
 | `stattrak` | a kill count: shows the StatTrak module and its counter (inspect links carry it) |
 | `background` | a game scene (`italy`, `dust2`, `mirage`, `inferno`, `anubis`, `ancient`, `ancient_night`, `nuke`, `overpass`, `vertigo`, `train`, `cache`, `office`, `baggage`, `warehouse`: CS2's menu backgrounds, which also light the item), or `studio`, `night`, `dusk`, `forest`, `light`, a `#hex` color, or `transparent` (default: the page shows through); can change at any time |
-| `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones) |
+| `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones). Agents and first-person arms are always full resolution |
+| `agent` | `item_<defindex>` of an agent: the "equipped" view (the agent holding the item) |
+| `anim` | the first-person inspect: `1` (the weapon's first clip) or a clip name (`inspectClips()`); played once when shown, then held at its last frame |
 
 Changing `seed` or `wear` re-paints without loading anything. Attributes set together
 (in the same task) are applied together.
@@ -35,11 +37,23 @@ Changing `seed` or `wear` re-paints without loading anything. Attributes set tog
 | `skin-load` | `{ weapon, paint, seed, wear, ms }`: the item is on screen |
 | `skin-upgrade` | `{ weapon, paint }`: the full-resolution version replaced the first one |
 | `skin-error` | the `Error` |
+| `inspect-end` | the inspect animation has played to its end |
 
 | Method / property | |
 |---|---|
 | `snapshot(type = "image/webp", quality = 0.92)` | `Promise<Blob>` of the current view |
+| `playInspect()` | plays the inspect animation again from its start |
+| `togglePause()` | pauses or resumes it; returns whether it is now paused (`paused`) |
+| `inspectClips()` | `Promise<[{ name, label }]>`: the loaded weapon's inspect animations (knives often have several) |
+| `preloadAgent(name)` | downloads an agent whole (body, arms, full resolution): showing it is then immediate |
+| `prefetch({ weapon, paint })` | starts downloading an item's descriptions and mesh (e.g. on hover in a menu) |
 | `engine` | the underlying `SkinEngine` |
+
+A new item is painted aside and replaces the one on screen in one go, once complete: the view
+never shows it half loaded (a hand holding nothing, an agent appearing part by part). A new weapon
+or finish appears first with its lighter textures, then at full resolution. While something moves
+(an inspect, a liquid), the resolution goes down when frames take longer than about 24 ms, and back
+up when the GPU keeps up.
 
 The explorer (`examples/explorer/`) also has a seed grid: it re-paints the loaded item for
 100 seeds and copies each frame into a thumbnail (about 70 ms for 100 seeds on a GTX 1060).
@@ -70,6 +84,9 @@ engine.render();
 | `setView({ yaw, pitch, zoom })` | view relative to the default side view (degrees) |
 | `resize(width, height, pixelRatio)` | resizes the drawing buffer and redraws |
 | `render()` | draws a frame |
+| `inspectTime`, `inspectFrame` | the inspect animation's time (seconds, set by `<skin-viewer>`), or a fixed frame (screenshots) |
+| `inspectDuration()`, `inspectClips(weapon)` | the loaded clip's length (seconds); a weapon's clips `[{ name, label }]` |
+| `preloadAgent(name)`, `prefetch(item)` | see `<skin-viewer>` |
 | `animated()`, `tick(seconds)` | whether the item moves by itself (a liquid); the clock it moves with (`null`, the default, keeps it still): set it, then `render()`, each frame. `<skin-viewer>` does this while it is on screen |
 | `orbit` | `{ yaw, pitch, distance, target, fov }`, radians: change it, then `render()` |
 | `renderer.background` | clear color, premultiplied RGBA (transparent by default) |

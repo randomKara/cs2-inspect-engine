@@ -216,6 +216,38 @@ class Catalog:
                                    model=model, uv_scale=1.0, weapon_length=36.0, kind="musickit", music_index=int(index))
         return out
 
+    def thumbnails(self, names, paints_of, image_exists):
+        """The game's inventory images of items, for menus: {key: texture}. Keys: an item's name
+        (weapons and gloves: their vanilla image; charms, cases, coins, music kits, agents: their
+        own) and "<weapon>/<paint>" for a weapon or gloves with a finish (the game's
+        default_generated "light" image, the one it shows for low wear). `paints_of(name)`: the
+        finishes built for that weapon."""
+        out = {}
+        charms = {int(i): d for i, d in self.game.get("keychain_definitions", {}).items() if i.isdigit()}
+        music = {int(i): d for i, d in self.game.get("music_definitions", {}).items() if i.isdigit()}
+
+        def add(key, image):
+            texture = f"panorama/images/{image}_png.vtex" if image else None
+            if texture and image_exists(texture):
+                out[key] = texture
+
+        for name in names:
+            w = self.weapons.get(name)
+            if not w:
+                continue
+            if w.kind in ("weapon", "gloves"):
+                add(name, f"econ/weapons/base_weapons/{name}")
+                for paint in paints_of(name):
+                    add(f"{name}/{paint}", f"econ/default_generated/{name}_{paint}_light")
+            elif w.kind == "charm":
+                add(name, charms.get(w.charm_id, {}).get("image_inventory"))
+            elif w.kind == "musickit":
+                add(name, music.get(w.music_index, {}).get("image_inventory"))
+            else:
+                entry = self.game["items"].get(str(w.defindex))
+                add(name, self._resolved(entry).get("image_inventory") if entry else None)
+        return out
+
     def icon_items(self, drawn, image_exists):
         """Items the engine has no model for (keys, passes, capsules, souvenir packages, tools...):
         {defindex: (display name, inventory image texture)}. The game shows most of them as their

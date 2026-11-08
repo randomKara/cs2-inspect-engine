@@ -4,52 +4,103 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Inspect Engine</title>
-<meta name="description" content="CS2 weapon skins, gloves and charms in 3D, painted by the game's own shaders, in your browser.">
+<meta name="description" content="CS2 weapon skins, gloves, charms and agents in 3D, painted by the game's own shaders, in your browser.">
 <style>
-  :root { --bg: #0e1014; --panel: rgba(22, 25, 31, 0.86); --line: #2b303a; --text: #e7e9ec; --muted: #8a909b; --accent: #e8b04b; }
+  :root { --bg: #0e1014; --panel: rgba(22, 25, 31, 0.92); --line: #2b303a; --text: #e7e9ec; --muted: #8a909b; --accent: #e8b04b; --tile: #151920; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body { display: flex; flex-direction: column; height: 100dvh; background: radial-gradient(circle at 50% 40%, #232833, var(--bg) 70%);
     color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
-  header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 16px 0; }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.02em; }
-  h1 small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 2px; }
-  #status { color: var(--muted); font-size: 12px; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 16px 0; position: relative; z-index: 5; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+  #search { flex: 1; max-width: 560px; margin: 0 auto; height: 36px; padding: 0 14px 0 36px; border-radius: 18px;
+    background: #11141a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238a909b' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l4 4'/%3E%3C/svg%3E") 12px 50% no-repeat; }
+  #status { color: var(--muted); font-size: 12px; text-align: right; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #status.error { color: #ff8a7a; white-space: normal; }
-  skin-viewer { flex: 1; min-height: 0; width: 100%; aspect-ratio: auto; }
-  form { width: min(980px, calc(100% - 32px)); margin: 0 auto 16px; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px;
+  .stage { position: relative; flex: 1; min-height: 0; }
+  skin-viewer { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
+  .tools { position: absolute; top: 12px; right: 16px; display: flex; gap: 8px; z-index: 2; }
+  .tools button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); cursor: pointer; padding: 0; }
+  .tools button:hover { border-color: var(--muted); }
+  .tools button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .tools button:disabled { opacity: 0.35; cursor: default; }
+  .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); color: var(--muted); font-size: 12px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; pointer-events: none; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
+  form { width: min(1040px, calc(100% - 32px)); margin: 8px auto 16px; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; flex: 1 1 140px; min-width: 0; }
   label.wide { flex: 2 1 220px; }
-  input, select { width: 100%; height: 32px; padding: 0 9px; color: var(--text); background: #11141a; border: 1px solid var(--line);
+  label[hidden] { display: none; }
+  input, select, .pick { width: 100%; height: 32px; padding: 0 9px; color: var(--text); background: #11141a; border: 1px solid var(--line);
     border-radius: 7px; font: inherit; outline: none; }
-  input:focus, select:focus { border-color: var(--accent); }
+  input:focus, select:focus, .pick:focus { border-color: var(--accent); }
   input[type=range] { padding: 0; accent-color: var(--accent); background: none; border: 0; }
+  .pick { display: flex; align-items: center; gap: 8px; cursor: pointer; text-align: left; }
+  .pick img { height: 24px; width: 32px; object-fit: contain; flex: none; }
+  .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wear { display: flex; gap: 6px; align-items: center; }
   .wear input[type=number] { width: 78px; flex: none; }
   select:disabled, input:disabled { opacity: 0.45; }
   a { color: var(--accent); }
-  @media (max-width: 640px) { label, label.wide { flex: 1 1 45%; } h1 small { display: none; } form { margin-bottom: 10px; } }
+
+  /* the item menu: categories, then a grid of the game's inventory images */
+  #menu { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: rgba(12, 14, 18, 0.96);
+    border-top: 1px solid var(--line); }
+  #menu[hidden] { display: none; }
+  .menubar { display: flex; align-items: center; gap: 6px; padding: 10px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .menubar button { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line); background: var(--tile); color: var(--text);
+    font: inherit; font-size: 13px; cursor: pointer; }
+  .menubar button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .menubar .close { margin-left: auto; }
+  .crumb { color: var(--muted); font-size: 13px; padding: 8px 16px 0; }
+  .crumb button { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
+  .grid { flex: 1; overflow: auto; padding: 12px 16px 20px; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); align-content: start; }
+  .tile { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--tile);
+    color: var(--text); cursor: pointer; text-align: left; font: inherit; min-width: 0; }
+  .tile:hover, .tile:focus { border-color: var(--accent); outline: none; }
+  .tile img, .tile .noimg { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+  .tile .noimg { display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+  .tile b { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile.current { border-color: var(--accent); }
+  .empty { color: var(--muted); padding: 24px 16px; }
+  @media (max-width: 640px) { label, label.wide { flex: 1 1 45%; } h1 { display: none; } form { margin-bottom: 10px; } .hint { display: none; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
 </style>
 <script type="module" src="../viewer/skin-viewer.js"></script>
 </head>
 <body>
 <header>
-  <h1>CS2 Inspect Engine<small>The game's own paint shaders, in your browser. Drag to turn the item, right-drag to move, scroll to zoom.</small></h1>
+  <h1>CS2 Inspect Engine</h1>
+  <input id="search" type="search" placeholder="Search a skin, knife, gloves, agent, charm…" autocomplete="off" aria-label="Search items">
   <div id="status">Loading…</div>
 </header>
-<skin-viewer id="viewer" assets="../assets/"></skin-viewer>
+<div class="stage">
+  <skin-viewer id="viewer" assets="../assets/"></skin-viewer>
+  <div class="tools">
+    <button id="equip" type="button" title="Held by an agent" aria-pressed="false" aria-label="Held by an agent">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7m0 0l-3 6m3-6l3 6M7 11h10"/></svg></button>
+    <button id="fpBtn" type="button" title="Inspect in first person (F)" aria-pressed="false" aria-label="Inspect in first person">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-1.5a1.5 1.5 0 013 0V11m0-.5a1.5 1.5 0 013 0V12m0 0a1.5 1.5 0 013 0v3a7 7 0 01-7 7h-1a7 7 0 01-6-3.5L3.5 14a1.5 1.5 0 012.6-1.5L8 15"/></svg></button>
+  </div>
+  <div class="hint" id="hint"></div>
+  <div id="menu" hidden>
+    <div class="menubar" id="cats"></div>
+    <div class="crumb" id="crumb" hidden></div>
+    <div class="grid" id="grid"></div>
+  </div>
+</div>
 
 <form id="controls" autocomplete="off" onsubmit="return false">
-  <label class="wide">Item <input id="item" list="items" placeholder="AK-47, Karambit, Sport Gloves, a charm…"></label>
-  <datalist id="items"></datalist>
+  <label class="wide">Item <button type="button" class="pick" id="pick"><img id="pickImg" alt=""><span id="pickName"></span></button></label>
   <label class="wide">Finish <select id="paint"></select></label>
   <label>Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
   <label class="wide">Float <span class="wear"><input id="wearRange" type="range" min="0" max="1" step="0.001"><input id="wear" type="number" min="0" max="1" step="0.001"></span></label>
   <label class="wide">Inspect link <input id="inspect" placeholder="Paste a steam://rungame/730/… link"></label>
-  <label>View <select id="view"><option value="item">Item</option><option value="equipped">Held by an agent</option>
-    <option value="fp">First-person inspect</option></select></label>
   <label class="wide">Agent <select id="agent"></select></label>
+  <label class="wide" id="clipLabel" hidden>Animation <select id="clip"></select></label>
   <label>Background <select id="bg"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
     <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
   <label>Image <a id="shot" href="#" target="_blank" rel="noopener" style="line-height:32px">Open render</a></label>
@@ -60,55 +111,100 @@ import { decodeInspectLink, encodeInspectLink, itemFromInspect } from "../core/i
 
 const $ = id => document.getElementById(id);
 const viewer = $("viewer"), status = $("status");
-const index = await (await fetch("../assets/index.json")).json();
+const [index, thumbs] = await Promise.all([
+  fetch("../assets/index.json").then(r => r.json()),
+  fetch("../assets/thumbs.json").then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+]);
+const thumb = key => (thumbs[key] ? "../assets/" + thumbs[key][0] : null);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-// Item names as typed in the box: the display name, made unique when two items share it.
+// -- the catalog: every item, its category, and every finish of the weapons and gloves --------------
 const KIND = { weapon: "", gloves: "Gloves", charm: "Charm", case: "Case", collectible: "Collectible", musickit: "Music kit", agent: "Agent" };
+const PISTOLS = /^weapon_(glock|hkp2000|usp_silencer|p250|fiveseven|tec9|cz75a|deagle|revolver|elite)$/;
+const SMGS = /^weapon_(mp7|mp9|mp5sd|p90|bizon|ump45|mac10)$/;
+const HEAVY = /^weapon_(nova|xm1014|mag7|sawedoff|m249|negev)$/;
+const isKnife = k => /^weapon_(knife|bayonet)/.test(k);
+function category(key, kind) {
+  if (kind === "gloves") return "gloves";
+  if (kind !== "weapon") return kind;
+  if (isKnife(key)) return "knives";
+  if (PISTOLS.test(key)) return "pistols";
+  if (SMGS.test(key)) return "smgs";
+  if (HEAVY.test(key)) return "heavy";
+  if (key === "weapon_taser") return "collectible";
+  return "rifles";
+}
+const CATEGORIES = [["pistols", "Pistols"], ["rifles", "Rifles"], ["smgs", "SMGs"], ["heavy", "Heavy"], ["knives", "Knives"], ["gloves", "Gloves"],
+  ["agent", "Agents"], ["charm", "Charms"], ["case", "Cases"], ["musickit", "Music kits"], ["collectible", "Collectibles"]];
+
 const items = Object.entries(index.weapons).map(([key, w]) => ({ key, ...w, kind: w.kind ?? "weapon" }));
-const seen = new Map();
-for (const it of items) seen.set(it.displayName, (seen.get(it.displayName) ?? 0) + 1);
-for (const it of items) it.label = seen.get(it.displayName) > 1 ? `${it.displayName} (${KIND[it.kind] || it.key})` : it.displayName;
-items.sort((a, b) => a.label.localeCompare(b.label));
-const byLabel = new Map(items.map(it => [it.label.toLowerCase(), it]));
 const byKey = new Map(items.map(it => [it.key, it]));
-$("items").innerHTML = items.map(it => `<option value="${it.label}">${KIND[it.kind]}</option>`).join("");
+for (const it of items) it.cat = category(it.key, it.kind);
+const paintsOf = new Map();
+for (const [p, d] of Object.entries(index.paints)) for (const w of d.weapons) (paintsOf.get(w) ?? paintsOf.set(w, []).get(w)).push(p);
+for (const list of paintsOf.values()) list.sort((a, b) => index.paints[a].displayName.localeCompare(index.paints[b].displayName));
+const star = it => (it.cat === "knives" || it.cat === "gloves" ? "★ " : "");
+// one search entry per thing that can be shown: an item, and each finish of a weapon or gloves
+const entries = [];
+for (const it of items) {
+  const holdable = it.kind === "weapon" || it.kind === "gloves";
+  if (holdable && it.kind === "weapon") entries.push({ key: it.key, paint: null, name: star(it) + it.displayName, sub: "Vanilla", img: thumb(it.key), it });
+  if (!holdable) entries.push({ key: it.key, paint: null, name: it.displayName, sub: KIND[it.kind], img: thumb(it.key), it });
+  for (const p of paintsOf.get(it.key) ?? []) {
+    entries.push({ key: it.key, paint: p, name: `${star(it)}${it.displayName} | ${index.paints[p].displayName}`, sub: KIND[it.kind] || "", img: thumb(`${it.key}/${p}`) ?? thumb(it.key), it });
+  }
+}
+const fold = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[★|'"()]/g, " ");
+for (const e of entries) e.text = fold(`${e.name} ${e.sub}`);
 
-const paintsFor = key => Object.entries(index.paints)
-  .filter(([, p]) => p.weapons.includes(key))
-  .sort(([, a], [, b]) => a.displayName.localeCompare(b.displayName));
-
-const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null, view: "item", agent: null };
-const agents = items.filter(it => it.kind === "agent");
-$("agent").innerHTML = agents.map(it => `<option value="${it.key}">${it.displayName}</option>`).join("");
+// -- state ---------------------------------------------------------------------------------------
+const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null,
+  view: "item", agent: null, clip: null, customName: null };
+const agents = items.filter(it => it.kind === "agent").sort((a, b) => a.displayName.localeCompare(b.displayName));
+$("agent").innerHTML = agents.map(it => `<option value="${it.key}">${esc(it.displayName)}</option>`).join("");
 state.agent = agents[0]?.key ?? null;
 
-// the game's scenes (its menu backgrounds), when the assets have them
-try {
+try {  // the game's scenes (its menu backgrounds), when the assets have them
   const scenes = await (await fetch("../assets/environments/index.json")).json();
   const group = document.createElement("optgroup");
   group.label = "CS2 scenes";
-  group.innerHTML = Object.entries(scenes).map(([k, e]) => `<option value="${k}">${e.displayName}</option>`).join("");
+  group.innerHTML = Object.entries(scenes).map(([k, e]) => `<option value="${k}">${esc(e.displayName)}</option>`).join("");
   $("bg").append(group);
 } catch { /* no scenes built */ }
 
+// guns and knives can be held by an agent; they and gloves have a first-person inspect
+const holdable = () => byKey.get(state.weapon)?.kind === "weapon";
+const inspectable = () => holdable() || byKey.get(state.weapon)?.kind === "gloves";
+const view = () => (state.view === "fp" && inspectable()) || (state.view === "equipped" && holdable()) ? state.view : "item";
+
 function fillPaints() {
   const it = byKey.get(state.weapon);
-  const charm = it?.kind === "charm";
-  const paints = charm ? [] : paintsFor(state.weapon);
-  $("paint").innerHTML = (charm ? `<option value="">—</option>` : `<option value="">Vanilla</option>`) +
-    paints.map(([k, p]) => `<option value="${k}">${p.displayName}</option>`).join("");
-  $("paint").disabled = charm;
-  // keep the finish when the new item has it, else take its first one (charms have none)
-  if (!paints.some(([k]) => k === state.paint)) state.paint = paints[0]?.[0] ?? null;
+  const paints = it?.kind === "weapon" || it?.kind === "gloves" ? paintsOf.get(state.weapon) ?? [] : [];
+  const none = it?.kind !== "weapon" && it?.kind !== "gloves";
+  $("paint").innerHTML = (none ? `<option value="">—</option>` : it.kind === "weapon" ? `<option value="">Vanilla</option>` : "") +
+    paints.map(k => `<option value="${k}">${esc(index.paints[k].displayName)}</option>`).join("");
+  $("paint").disabled = none;
+  if (!paints.includes(state.paint)) state.paint = it?.kind === "gloves" ? paints[0] ?? null : null;
   $("paint").value = state.paint ?? "";
+  const charm = it?.kind === "charm";
   $("seed").max = charm ? 100000 : 1000;
-  $("wear").disabled = $("wearRange").disabled = charm;
+  $("seed").disabled = none && !charm;
+  $("wear").disabled = $("wearRange").disabled = none;
+}
+
+function showPick() {
+  const it = byKey.get(state.weapon);
+  const p = index.paints[state.paint];
+  $("pickName").textContent = it ? `${star(it)}${it.displayName}${p ? " | " + p.displayName : ""}` : state.weapon;
+  const img = thumb(state.paint ? `${state.weapon}/${state.paint}` : state.weapon) ?? thumb(state.weapon);
+  $("pickImg").src = img ?? "";
+  $("pickImg").hidden = !img;
 }
 
 function apply() {
   const it = byKey.get(state.weapon);
-  $("item").value = it?.label ?? "";
   fillPaints();
+  showPick();
   const range = index.paints[state.paint]?.wear ?? [0, 1];
   $("wearRange").min = $("wear").min = range[0];
   $("wearRange").max = $("wear").max = range[1];
@@ -126,20 +222,29 @@ function apply() {
   for (const k of ["stickers", "keychains"]) {
     if (state[k].length) viewer.setAttribute(k, JSON.stringify(state[k])); else viewer.removeAttribute(k);
   }
-  // the view: the item, an agent holding it, or the first-person inspect animation (guns and knives)
-  const holdable = it?.kind === "weapon";
-  $("view").disabled = !holdable;
-  const view = holdable ? state.view : "item";
-  $("agent").disabled = view !== "equipped" && view !== "fp";
-  if (view === "equipped" && state.agent) viewer.setAttribute("agent", state.agent); else viewer.removeAttribute("agent");
-  if (view === "fp") { viewer.setAttribute("anim", "1"); if (state.agent) viewer.setAttribute("agent", state.agent); } else viewer.removeAttribute("anim");
+  // the view: the item, an agent holding it, or the first-person inspect (guns and knives)
+  const v = view();
+  if ((v === "equipped" || v === "fp") && state.agent) viewer.setAttribute("agent", state.agent); else viewer.removeAttribute("agent");
+  if (v === "fp") viewer.setAttribute("anim", state.clip ?? "1"); else viewer.removeAttribute("anim");
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
+  $("equip").setAttribute("aria-pressed", v === "equipped");
+  $("fpBtn").setAttribute("aria-pressed", v === "fp");
+  $("equip").disabled = !holdable();
+  $("fpBtn").disabled = !inspectable();
+  $("clipLabel").hidden = v !== "fp" || $("clip").options.length < 2;
+  $("hint").innerHTML = !inspectable() ? "Drag to turn · scroll to zoom"
+    : v === "fp" ? "<kbd>F</kbd> inspect again · <kbd>Space</kbd> pause · <kbd>Esc</kbd> back"
+    : "<kbd>F</kbd> inspect in first person · drag to turn · scroll to zoom";
   const q = new URLSearchParams({ weapon: state.weapon, ...(state.paint ? { paint: state.paint } : {}), seed: state.seed, ...(it?.kind === "charm" ? {} : { wear: state.wear }) });
-  history.replaceState(null, "", "?" + (state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q));
+  const extra = new URLSearchParams({ ...(v !== "item" ? { view: v, agent: state.agent } : {}), ...(v === "fp" && state.clip ? { clip: state.clip } : {}) });
+  const own = state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q;
+  history.replaceState(null, "", "?" + own + (extra.toString() ? "&" + extra : ""));
   const bg = $("bg").value;
   viewer.setAttribute("background", bg);
-  $("shot").href = "../v1/shot?" + (state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q) + "&width=1920&height=1080" + (bg === "transparent" ? "" : "&background=" + bg);
-  status.className = ""; status.textContent = "Loading…";
+  const shot = new URLSearchParams(own);
+  if (v !== "item") shot.set("agent", state.agent);
+  if (v === "fp") { shot.set("anim", state.clip ?? "1"); shot.set("frame", "45"); }
+  $("shot").href = "../v1/shot?" + shot + "&width=1920&height=1080" + (bg === "transparent" ? "" : "&background=" + bg);
 }
 
 // Any change made by hand leaves the inspect link: its stickers and charm go with it.
@@ -150,32 +255,138 @@ function fromLink(link) {
   const item = itemFromInspect(decodeInspectLink(link), index);
   Object.assign(state, { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear,
     stickers: item.stickers ?? [], keychains: item.keychains ?? [], inspect: link, customName: item.customName ?? null });
+  if (item.weapon === "@card" || item.weapon === "@icon") state.view = "item";
 }
 
-// Start from the URL when it names an item or carries an inspect link.
-const url = new URLSearchParams(location.search);
-if (url.get("inspect")) {
-  try { fromLink(url.get("inspect")); } catch { /* the default item */ }
-} else if (byKey.has(url.get("weapon"))) {
-  state.weapon = url.get("weapon");
-  state.paint = url.get("paint") || null;
-  state.seed = Number(url.get("seed") ?? 0) || 0;
-  state.wear = Number(url.get("wear") ?? 0.15) || 0;
-}
-
-$("item").addEventListener("change", () => {
-  const it = byLabel.get($("item").value.trim().toLowerCase());
-  if (!it) { $("item").value = byKey.get(state.weapon)?.label ?? ""; return; }
-  state.weapon = it.key;
+/** Shows another item (a weapon with a finish, gloves, an agent...). */
+function choose(key, paint) {
+  const it = byKey.get(key);
+  if (!it) return;
+  if (it.kind === "agent") {  // an agent: shown holding the current weapon (or alone)
+    state.agent = key;
+    $("agent").value = key;
+    viewer.preloadAgent(key);
+    if (holdable()) state.view = view() === "fp" ? "fp" : "equipped";
+    else { leaveLink(); state.weapon = key; state.paint = null; }
+    apply();
+    return;
+  }
+  if (key !== state.weapon) state.clip = null;
+  state.weapon = key;
+  state.paint = paint ?? null;
   leaveLink();
-  if (it.kind === "charm") state.seed = Math.min(state.seed, 100000);
-  else state.seed = Math.min(state.seed, 1000);
+  state.seed = Math.min(state.seed, it.kind === "charm" ? 100000 : 1000);
   apply();
+}
+
+// -- the menu --------------------------------------------------------------------------------------
+const menu = { cat: "rifles", weapon: null };
+$("cats").innerHTML = CATEGORIES.map(([k, l]) => `<button type="button" data-cat="${k}">${l}</button>`).join("") +
+  `<button type="button" class="close" id="menuClose" aria-label="Close">✕</button>`;
+
+function tile(e) {
+  const cur = e.key === state.weapon && (e.paint ?? null) === (state.paint ?? null) ? " current" : "";
+  const img = e.img ? `<img loading="lazy" src="${e.img}" alt="">` : `<span class="noimg">No image</span>`;
+  return `<button type="button" class="tile${cur}" data-key="${e.key}" data-paint="${e.paint ?? ""}" data-open="${e.open ? 1 : ""}">${img}<b>${esc(e.name)}</b>${e.sub ? `<small>${esc(e.sub)}</small>` : ""}</button>`;
+}
+
+function drawMenu() {
+  for (const b of $("cats").querySelectorAll("[data-cat]")) b.setAttribute("aria-pressed", b.dataset.cat === menu.cat && !menu.query);
+  const q = menu.query ? fold(menu.query).split(/\s+/).filter(Boolean) : null;
+  let list;
+  $("crumb").hidden = true;
+  if (q) {  // search: every match, the closest first
+    const first = q[0];
+    list = entries.filter(e => q.every(t => e.text.includes(t)))
+      .map(e => ({ e, s: (e.text.startsWith(first) ? 0 : e.text.includes(" " + first) ? 1 : 2) + (e.paint ? 0.5 : 0) }))
+      .sort((a, b) => a.s - b.s || a.e.name.localeCompare(b.e.name)).slice(0, 120).map(x => x.e);
+  } else if (menu.weapon) {  // one weapon's finishes
+    const it = byKey.get(menu.weapon);
+    $("crumb").hidden = false;
+    $("crumb").innerHTML = `<button type="button" id="back">${esc(CATEGORIES.find(c => c[0] === it.cat)?.[1] ?? "Back")}</button> › ${esc(it.displayName)}`;
+    list = entries.filter(e => e.key === menu.weapon);
+  } else {  // a category: its items (weapons open their finishes)
+    list = items.filter(it => it.cat === menu.cat).sort((a, b) => a.displayName.localeCompare(b.displayName)).map(it => {
+      const n = paintsOf.get(it.key)?.length ?? 0;
+      const open = (it.kind === "weapon" || it.kind === "gloves") && n > 0;
+      const img = thumb(it.key) ?? (n ? thumb(`${it.key}/${paintsOf.get(it.key)[0]}`) : null);
+      return { key: it.key, paint: null, name: star(it) + it.displayName, sub: open ? `${n} finishes` : "", img, open };
+    });
+  }
+  $("grid").innerHTML = list.length ? list.map(tile).join("") : `<div class="empty">Nothing found.</div>`;
+  $("grid").scrollTop = 0;
+}
+
+function openMenu(cat) {
+  const it = byKey.get(state.weapon);
+  menu.cat = cat ?? it?.cat ?? "rifles";
+  menu.weapon = cat ? null : (it?.kind === "weapon" || it?.kind === "gloves") ? state.weapon : null;
+  menu.query = $("search").value.trim();
+  $("menu").hidden = false;
+  drawMenu();
+}
+const closeMenu = () => { $("menu").hidden = true; };
+
+$("cats").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.id === "menuClose") return closeMenu();
+  menu.cat = b.dataset.cat; menu.weapon = null; menu.query = ""; $("search").value = "";
+  drawMenu();
 });
+$("crumb").addEventListener("click", e => { if (e.target.id === "back") { menu.weapon = null; drawMenu(); } });
+$("grid").addEventListener("click", e => {
+  const t = e.target.closest(".tile");
+  if (!t) return;
+  if (t.dataset.open) { menu.weapon = t.dataset.key; drawMenu(); return; }
+  choose(t.dataset.key, t.dataset.paint || null);
+  $("search").value = "";
+  closeMenu();
+});
+// what the pointer rests on starts downloading
+$("grid").addEventListener("pointerover", e => {
+  const t = e.target.closest(".tile");
+  if (t && !t.dataset.open) viewer.prefetch({ weapon: t.dataset.key, paint: t.dataset.paint || null });
+});
+$("pick").addEventListener("click", () => openMenu());
+$("search").addEventListener("focus", () => openMenu());
+$("search").addEventListener("input", () => { menu.query = $("search").value.trim(); menu.weapon = null; $("menu").hidden = false; drawMenu(); });
+$("search").addEventListener("keydown", e => {
+  if (e.key === "Enter") { $("grid").querySelector(".tile")?.click(); $("search").blur(); }
+  if (e.key === "Escape") { $("search").value = ""; closeMenu(); $("search").blur(); }
+});
+
+// -- the view: icons and keys ------------------------------------------------------------------------
+function setView(v) {
+  if (v === "fp" ? !inspectable() : v === "equipped" && !holdable()) return;
+  if (v === "fp" && view() === "fp") {
+    viewer.playInspect();
+    $("hint").innerHTML = "<kbd>F</kbd> inspect again · <kbd>Space</kbd> pause · <kbd>Esc</kbd> back";
+    return;
+  }
+  if (v === "fp") state.lastView = view();
+  state.view = v;
+  if (state.agent) viewer.preloadAgent(state.agent);
+  apply();
+}
+$("equip").addEventListener("click", () => setView(view() === "equipped" ? "item" : "equipped"));
+$("fpBtn").addEventListener("click", () => setView("fp"));
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
+  if (!$("menu").hidden) { if (e.key === "Escape") closeMenu(); return; }
+  if (e.key === "f" || e.key === "F") { e.preventDefault(); setView("fp"); }
+  else if (e.key === " " && view() === "fp") {
+    e.preventDefault();
+    $("hint").innerHTML = viewer.togglePause() ? "Paused · <kbd>Space</kbd> resume" : "<kbd>F</kbd> inspect again · <kbd>Space</kbd> pause · <kbd>Esc</kbd> back";
+  }
+  else if (e.key === "Escape" && view() === "fp") setView(state.lastView ?? "item");
+});
+
+// -- the form ----------------------------------------------------------------------------------------
 $("paint").addEventListener("change", () => { state.paint = $("paint").value || null; leaveLink(); apply(); });
 $("bg").addEventListener("change", apply);
-$("view").addEventListener("change", () => { state.view = $("view").value; apply(); });
-$("agent").addEventListener("change", () => { state.agent = $("agent").value; apply(); });
+$("agent").addEventListener("change", () => { state.agent = $("agent").value; viewer.preloadAgent(state.agent); apply(); });
+$("clip").addEventListener("change", () => { state.clip = $("clip").value; apply(); $("clip").blur(); });
 $("seed").addEventListener("change", () => {
   state.seed = Math.max(0, Math.min(Number($("seed").max), Math.round(Number($("seed").value) || 0)));
   apply();
@@ -189,21 +400,45 @@ $("inspect").addEventListener("change", () => {
   try {
     fromLink(link);
     $("inspect").value = "";
+    state.clip = null;
     apply();
   } catch (e) {
     status.className = "error"; status.textContent = e.message;
   }
 });
 
+/** The weapon's inspect animations in the Animation box (knives often have several). */
+async function fillClips() {
+  const clips = await viewer.inspectClips(state.weapon);
+  $("clip").innerHTML = clips.map(c => `<option value="${c.name}">${esc(c.label)}</option>`).join("");
+  if (!clips.some(c => c.name === state.clip)) state.clip = null;
+  $("clip").value = state.clip ?? clips[0]?.name ?? "";
+  $("clipLabel").hidden = view() !== "fp" || clips.length < 2;
+}
+
 viewer.addEventListener("skin-load", e => {
   const it = byKey.get(e.detail.weapon), p = index.paints[e.detail.paint];
   status.className = "";
   // a name tag shows as the game shows it: the name, in quotes, under the item's name
   const tag = state.customName ? ` “${state.customName}”` : "";
-  status.textContent = `${it?.label ?? e.detail.weapon}${p ? " | " + p.displayName : ""}${tag} · ${Math.round(e.detail.ms)} ms`;
+  status.textContent = `${it?.displayName ?? e.detail.weapon}${p ? " | " + p.displayName : ""}${tag} · ${Math.round(e.detail.ms)} ms`;
+  fillClips();
 });
 viewer.addEventListener("skin-error", e => { status.className = "error"; status.textContent = e.detail?.message ?? "Could not load this item"; });
 
+// Start from the URL when it names an item or carries an inspect link.
+const url = new URLSearchParams(location.search);
+if (url.get("inspect")) {
+  try { fromLink(url.get("inspect")); } catch { /* the default item */ }
+} else if (byKey.has(url.get("weapon"))) {
+  state.weapon = url.get("weapon");
+  state.paint = url.get("paint") || null;
+  state.seed = Number(url.get("seed") ?? 0) || 0;
+  state.wear = Number(url.get("wear") ?? 0.15) || 0;
+}
+if (["item", "equipped", "fp"].includes(url.get("view"))) state.view = url.get("view");
+if (byKey.get(url.get("agent"))?.kind === "agent") { state.agent = url.get("agent"); $("agent").value = state.agent; }
+state.clip = url.get("clip") || null;
 apply();
 </script>
 </body>

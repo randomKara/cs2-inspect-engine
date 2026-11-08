@@ -6,6 +6,9 @@ to that folder.
 ```
 assets/
   index.json                every item (weapons, knives, gloves, charms) and paint, small enough to load first
+  thumbs.json               the game's inventory images, for menus: {key: [url, width, height]}; keys: an item's
+                            name (a vanilla weapon, a charm, case, coin, music kit, agent) and
+                            "<weapon>/<paint>" (the game's default_generated "light" image of that finish)
   weapons/<item>.json       e.g. weapons/weapon_ak47.json, weapons/sporty_gloves.json, weapons/kc_db_8ball.json
   paints/<paint>.json       e.g. paints/aq_oiled.json
   meshes/<hash>.glb

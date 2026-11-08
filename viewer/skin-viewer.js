@@ -8,7 +8,8 @@
  * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear),
  * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
  * agent (item_<defindex>: the "equipped" view, the agent holding the item; pose: a poses/index.json name),
- * anim (the first-person inspect animation: "1" for the weapon's first clip, or a clip name; it loops),
+ * anim (the first-person inspect animation: "1" for the weapon's first clip, or a clip name: played
+ * once when shown, then held at its last frame; playInspect() plays it again, togglePause() pauses it),
  * stickers and keychains (JSON lists, as decodeInspectLink returns them: [{ slot, stickerId, wear,
  * rotation, offsetX, offsetY }], [{ stickerId, pattern, offsetX, offsetY, offsetZ }]; inspect links carry them),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, one of
@@ -21,8 +22,11 @@
  *
  * Events: "skin-load" (detail: { weapon, paint, seed, wear, ms }) when an item is on screen,
  * "skin-upgrade" when its full-resolution version replaces the first, lighter one,
+ * "inspect-end" when the inspect animation has played to its end,
  * "skin-error" (detail: Error).
- * Methods: snapshot(type = "image/webp", quality = 0.92) -> Promise<Blob>.
+ * Methods: snapshot(type = "image/webp", quality = 0.92) -> Promise<Blob>, playInspect(), togglePause()
+ * (returns whether it is now paused), inspectClips() -> [{ name, label }] (the weapon's inspect animations),
+ * preloadAgent(name) (downloads an agent whole, so that showing it is then immediate).
  */
 
 import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
@@ -49,6 +53,8 @@ class SkinViewer extends HTMLElement {
     this.canvas = root.querySelector("canvas");
     this.engine = null;
     this.pending = null;
+    this.playback = { start: 0, pausedAt: null };  // the inspect animation's clock
+    this.scale = 1;  // resolution scale while animating (lowered when frames take too long)
   }
 
   connectedCallback() {
@@ -152,7 +158,10 @@ class SkinViewer extends HTMLElement {
     const loaded = this.engine.item;
     const sameModel = loaded && loaded.weapon === item.weapon && !item.weapon.startsWith("@") && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
       && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? [])  // a charm is a model: a new load
-      && (loaded.agent ?? undefined) === item.agent && (loaded.pose ?? undefined) === item.pose && !loaded.anim && !item.inspect;
+      && (loaded.agent ?? undefined) === (loaded.anim ? undefined : item.agent) && (loaded.pose ?? undefined) === item.pose
+      // in first person: the same clip and arms (a new seed or wear is a repaint)
+      && (loaded.anim ? Boolean(item.inspect) && (item.inspect === true || item.inspect === loaded.anim.header.name) && (loaded.armsAgent ?? undefined) === item.agent
+        : !item.inspect);
     if (sameModel) {
       // Changes in quick succession (a slider being dragged) are painted as drafts; the last one
       // is painted again in full once they stop.
@@ -163,25 +172,103 @@ class SkinViewer extends HTMLElement {
       if (draft) this.finalTimer = setTimeout(() => { this.lastChange = -Infinity; this.run(); }, 250);
       await this.engine.setItem(item, { draft });
       await this.engine.idle();  // the next repaint waits for the GPU: no backlog on slow GPUs
-    } else await this.engine.load(item);
+    } else {
+      const before = this.engine.item?.anim;
+      await this.engine.load(item);
+      // a new inspect animation (another clip, weapon or agent) plays from its start
+      if (this.engine.item?.anim && this.engine.item.anim !== before) this.playInspect();
+    }
     this.dispatchEvent(new CustomEvent("skin-load", { detail: { ...item, ms: performance.now() - start } }));
     this.animate();
+  }
+
+  /** Plays the inspect animation from its start. */
+  playInspect() {
+    this.playback = { start: performance.now(), pausedAt: null, ended: false };
+    this.animate();
+  }
+
+  /** Pauses or resumes the inspect animation; returns whether it is now paused. */
+  togglePause() {
+    const p = this.playback;
+    if (p.pausedAt === null) p.pausedAt = performance.now();
+    else {
+      p.start += performance.now() - p.pausedAt;
+      p.pausedAt = null;
+    }
+    this.animate();
+    return p.pausedAt !== null;
+  }
+
+  get paused() { return this.playback.pausedAt !== null; }
+
+  /** The weapon's inspect animations: [{ name, label }] (empty before an item is loaded). */
+  async inspectClips(weapon = this.engine?.item?.weapon) {
+    return this.engine && weapon ? this.engine.inspectClips(weapon) : [];
+  }
+
+  /** Starts downloading an item's descriptions and mesh (e.g. while hovering it in a menu). */
+  prefetch(item) {
+    this.engine?.prefetch(item);
+  }
+
+  /** Downloads an agent whole (body and arms, full resolution), so that showing it is immediate. */
+  preloadAgent(name) {
+    return this.engine?.preloadAgent(name).catch(() => {});
+  }
+
+  /** Seconds into the inspect animation, and whether it is still moving. */
+  inspectClock() {
+    const p = this.playback;
+    const duration = this.engine.inspectDuration();
+    const t = Math.min(duration, ((p.pausedAt ?? performance.now()) - p.start) / 1000);
+    if (t >= duration && !p.ended && p.pausedAt === null) {
+      p.ended = true;
+      this.dispatchEvent(new CustomEvent("inspect-end"));
+    }
+    return { t, moving: p.pausedAt === null && t < duration };
   }
 
   /** Repaints every frame while the item moves by itself (a liquid) and is on screen. */
   animate() {
     if (this.animating || !this.visible || !this.engine?.animated()) return;
     this.animating = true;
+    let last = null, slow = 0, fast = 0;
     const frame = now => {
-      if (!this.isConnected || !this.visible || !this.engine?.animated()) {
+      const engine = this.engine;
+      const liquid = engine?.item?.parts.some(p => p.liquidValues);
+      const clock = engine?.item?.anim ? this.inspectClock() : null;
+      engine && clock && (engine.inspectTime = clock.t);
+      if (!this.isConnected || !this.visible || !engine?.animated() || (!liquid && !clock?.moving)) {
         this.animating = false;
+        if (engine) {
+          this.setScale(1);  // still: the full resolution again
+          engine.render();
+        }
         return;
       }
-      this.engine.tick(now / 1000);
-      this.engine.render();
+      // Frames that take too long (a slow GPU, a large screen): the resolution goes down while
+      // things move, and back up when the GPU keeps up.
+      if (last !== null) {
+        const dt = now - last;
+        slow = dt > 24 ? slow + 1 : 0;
+        fast = dt < 18 ? fast + 1 : 0;
+        if (slow >= 6 && this.scale > 0.5) { this.setScale(this.scale * 0.8); slow = 0; }
+        if (fast >= 90 && this.scale < 1) { this.setScale(this.scale * 1.15); fast = 0; }
+      }
+      last = now;
+      engine.tick(now / 1000);
+      engine.render();
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
+  }
+
+  setScale(scale) {
+    scale = Math.min(1, Math.max(0.5, scale));
+    if (scale === this.scale) return;
+    this.scale = scale;
+    this.resize();
   }
 
   /**
@@ -200,7 +287,7 @@ class SkinViewer extends HTMLElement {
   resize() {
     if (!this.engine) return;
     const rect = this.getBoundingClientRect();
-    this.engine.resize(rect.width, rect.height, Math.min(globalThis.devicePixelRatio || 1, 2));
+    this.engine.resize(rect.width, rect.height, Math.min(globalThis.devicePixelRatio || 1, 2) * this.scale);
   }
 
   /** Puts the item back as it was first shown: turned, moved and zoomed as at the start. */

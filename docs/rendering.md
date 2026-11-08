@@ -194,14 +194,18 @@ bone in the weapon's buy menu pose.
 
 First-person inspects play the weapon's viewmodel "lookat" clips (`inspects/`), resampled at 30
 frames per second: an agent's first-person arms and sleeves are skinned to the viewmodel skeleton
-by bone name (bones the viewmodel lacks follow their nearest ancestor that it has), drawn with back
-faces culled as in the game (the camera sits inside the sleeves' tubes); the weapon's "weapon"
-bone follows "wpn", and its own bones the clip moves (a bolt, a magazine, a butterfly knife's
-handles and blade) are skinned from the clip; the camera sits at the viewmodel's origin. Knives
+by bone name (bones the viewmodel lacks follow their nearest ancestor that it has), the sleeves
+drawn with back faces culled as in the game (the camera sits inside their tubes); the weapon's
+"weapon" bone follows "wpn", and its own bones the clip moves (a bolt, a magazine, a butterfly
+knife's handles and blade) are skinned from the clip. The camera is the game's default viewmodel
+camera: `viewmodel_fov` 60 (horizontal at 4:3) and `viewmodel_offset_x/y/z` 1, 1, -1 inches
+(right, forward, up), read in the game's console. Knives
 use a "held" variant (as modelled, not posed for the inspect view). Gloves play the game's
 glove inspect (`pedestal_gloves_anim`), worn on the arms in place of the agent's own. Weapons
 without a clip of their own take their class's (M4A1-S: the M4A4's, USP-S: the P2000's).
-Not checked against in-game first-person captures yet (the rig's console is not reachable).
+Verified 2026-11-08 against the game (de_dust2 with bots, the AK-47 and P2000 inspects filmed on
+the rig): an overlay of the game's frame and ours at the same time of the clip matches to a few
+pixels (hands, fingers, weapon). A clip plays once and holds its last frame, as the game does.
 
 ## Liquid (csgo_simple_liquid)
 

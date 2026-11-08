@@ -1,7 +1,7 @@
 """Command line of the pipeline. Run through pipeline/build.sh, which sets up the containers.
 
     python -m skin_pipeline build   --game DIR --work DIR --out DIR [--weapons a,b] [--paints a,b] [--max-texture N]
-                                    [--stickers all|ids] [--only-stickers]
+                                    [--stickers all|ids] [--only-stickers] [--only-thumbs]
     python -m skin_pipeline shaders --name NAME --dump DIR --combos FILE --vfx FILE --out DIR
     python -m skin_pipeline environments --game DIR --work DIR --out DIR
 """
@@ -27,6 +27,7 @@ def main():
     b.add_argument("--only-stickers", action="store_true", help="build the stickers only")
     b.add_argument("--agents", help='agent item names (item_<defindex>), comma-separated, or "all"')
     b.add_argument("--inspects", action="store_true", help="the first-person inspect animations")
+    b.add_argument("--only-thumbs", action="store_true", help="the inventory images (thumbs.json) of the items built")
 
     s = sub.add_parser("shaders", help="convert dumped composite shaders to WebGL2")
     s.add_argument("--name", default="csgo_customweapon", help="shader name (assets/shaders/<name>/)")
@@ -46,7 +47,7 @@ def main():
         ids = "all" if args.stickers == "all" else [int(x) for x in split(args.stickers) or []]
         Build(args.game, args.work, args.out, max_texture=args.max_texture).run(
             split(args.weapons), split(args.paints), sticker_ids=ids, only_stickers=args.only_stickers, agent_names=split(args.agents),
-            inspect_clips=args.inspects)
+            inspect_clips=args.inspects, only_thumbs=args.only_thumbs)
     elif args.command == "environments":
         environments.build(f"{args.game}/game/csgo", args.work, args.out)
     else:
