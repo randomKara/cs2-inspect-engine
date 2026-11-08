@@ -184,7 +184,8 @@ const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15,
   view: "item", agent: null, clip: null, customName: null, gloves: null };
 const agents = items.filter(it => it.kind === "agent").sort((a, b) => a.displayName.localeCompare(b.displayName));
 $("agent").innerHTML = agents.map(it => `<option value="${it.key}">${esc(it.displayName)}</option>`).join("");
-state.agent = agents[0]?.key ?? null;
+state.agent = (agents.find(it => it.key === "item_4613") ?? agents[0])?.key ?? null;  // Bloody Darryl by default
+$("agent").value = state.agent ?? "";
 
 try {  // the game's scenes (its menu backgrounds), when the assets have them
   const scenes = await (await fetch("../assets/environments/index.json")).json();
