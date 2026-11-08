@@ -326,6 +326,37 @@ function invertRigid(m) {
   return r;
 }
 
+/** Quaternion [x, y, z, w] of the rotation of a column-major 4x4. */
+function quatOf(m) {
+  const [m00, m10, m20, , m01, m11, m21, , m02, m12, m22] = m;
+  const t = m00 + m11 + m22;
+  if (t > 0) { const s = 0.5 / Math.sqrt(t + 1); return [(m21 - m12) * s, (m02 - m20) * s, (m10 - m01) * s, 0.25 / s]; }
+  if (m00 > m11 && m00 > m22) { const s = 2 * Math.sqrt(1 + m00 - m11 - m22); return [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]; }
+  if (m11 > m22) { const s = 2 * Math.sqrt(1 + m11 - m00 - m22); return [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]; }
+  const s = 2 * Math.sqrt(1 + m22 - m00 - m11);
+  return [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s];
+}
+
+/**
+ * The world matrix of a forearm twist bone (arm_lower_<side>_TWIST, _TWIST1), which the
+ * viewmodel clips do not carry (the game drives them procedurally): the forearm's world times
+ * a share of the hand's twist round the forearm's axis (the bones' x), the share being how far
+ * along the forearm the twist bone sits, times the twist bone's own bind (local).
+ */
+function twistWorld(forearm, hand, twistBind, handBind) {
+  // the hand's rotation relative to the forearm, from its bind: D = local(hand) * bind(hand)^-1
+  const local = mulColumns(invertRigid(forearm), hand);
+  const d = mulColumns(local, invertRigid(trsColumns(handBind)));
+  const q = quatOf(d);
+  let angle = 2 * Math.atan2(q[0], q[3]);  // its twist round x
+  if (angle > Math.PI) angle -= 2 * Math.PI;
+  if (angle < -Math.PI) angle += 2 * Math.PI;
+  const share = Math.min(1, Math.max(0, twistBind[0] / (handBind[0] || 1)));
+  const half = (angle * share) / 2;
+  const twist = trsColumns([0, 0, 0, Math.sin(half), 0, 0, Math.cos(half)]);
+  return mulColumns(mulColumns(forearm, twist), trsColumns(twistBind));
+}
+
 /**
  * The world matrices (column-major) of a skeleton's bones in a pose (poses/<name>.json: local
  * [t, q] per bone name; bones it does not name keep their bind pose).
@@ -726,13 +757,30 @@ export class SkinEngine {
       return world[i];
     };
     const byName = Object.fromEntries(header.bones.map((b, i) => [b, of(i)]));
+    // the forearm twist bones, driven by the hands as the game does (the clips lack them)
+    const arms = anim.skeleton;
+    if (arms) {
+      for (const side of ["L", "R"]) {
+        const forearm = byName[`arm_lower_${side}`], hand = byName[`hand_${side}`];
+        const handIndex = arms.bones.indexOf(`hand_${side}`);
+        if (!forearm || !hand || handIndex < 0) continue;
+        for (const name of [`arm_lower_${side}_TWIST`, `arm_lower_${side}_TWIST1`]) {
+          const k = arms.bones.indexOf(name);
+          if (k >= 0 && !byName[name]) byName[name] = twistWorld(forearm, hand, arms.bind[k], arms.bind[handIndex]);
+        }
+      }
+    }
+    const armSkin = {};  // the arms' skinning matrices by bone name (filled below)
     if (anim.gloves && anim.weaponSkin) {  // worn gloves: skinned to the arms' bones by name
       const sk = anim.weaponSkin;
       const out = new Float32Array(sk.bones.length * 16);
-      sk.bones.forEach((b, i) => out.set(byName[b] ? mulColumns(byName[b], rowsToColumns(sk.inverseBind[i])) : new Array(16).fill(0), i * 16));
-      const gl = this.gl;
-      gl.bindTexture(gl.TEXTURE_2D, anim.weaponBones);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
+      anim.glovesPending = () => {
+        sk.bones.forEach((b, i) => out.set(byName[b] ? mulColumns(byName[b], rowsToColumns(sk.inverseBind[i]))
+          : armSkin[b] ?? trsColumns([0, 0, 0, 0, 0, 0, 1]), i * 16));
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_2D, anim.weaponBones);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
+      };
       const identity = new Float32Array(trsColumns([0, 0, 0, 0, 0, 0, 1]));
       for (const p of anim.weaponParts) p.model = identity;
     }
@@ -776,11 +824,12 @@ export class SkinEngine {
         return skin[i];
       };
       const out = new Float32Array(sk.bones.length * 16);
-      sk.bones.forEach((_, i) => out.set(skinOf(i), i * 16));
+      sk.bones.forEach((b, i) => { armSkin[b] = skinOf(i); out.set(armSkin[b], i * 16); });
       const gl = this.gl;
       gl.bindTexture(gl.TEXTURE_2D, anim.bonesTexture);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
     }
+    anim.glovesPending?.();
   }
 
   /**

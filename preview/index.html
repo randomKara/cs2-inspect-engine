@@ -22,16 +22,23 @@
   .tools { position: absolute; top: 12px; right: 16px; display: flex; gap: 8px; z-index: 2; }
   .tools button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line);
     background: var(--panel); color: var(--text); cursor: pointer; padding: 0; }
-  .tools button:hover { border-color: var(--muted); }
+  .tools button:hover, .iconsel:hover, .iconbtn:hover { border-color: var(--muted); }
+  .iconsel, .iconbtn { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+  .tools > * { flex: none; }
+  .tools label { display: grid; gap: 0; font-size: inherit; }
+  .iconsel select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
   .tools button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   .tools button:disabled { opacity: 0.35; cursor: default; }
   .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); color: var(--muted); font-size: 12px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; pointer-events: none; }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
-  form { width: min(1040px, calc(100% - 32px)); margin: 8px auto 16px; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px;
+  form { width: min(1100px, calc(100% - 32px)); margin: 8px auto 14px; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 8px 10px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; flex: 1 1 140px; min-width: 0; }
-  label.wide { flex: 2 1 220px; }
+  label.wide { flex: 1 1 170px; }
+  label.narrow { flex: 0 1 90px; }
+  form > .pick { flex: 1.4 1 200px; width: auto; height: 32px; }
   label[hidden] { display: none; }
   input, select, .pick { width: 100%; height: 32px; padding: 0 9px; color: var(--text); background: #11141a; border: 1px solid var(--line);
     border-radius: 7px; font: inherit; outline: none; }
@@ -74,7 +81,7 @@
 <body>
 <header>
   <h1>CS2 Inspect Engine</h1>
-  <input id="search" type="search" placeholder="Search a skin, knife, gloves, agent, charm…" autocomplete="off" aria-label="Search items">
+  <input id="search" type="search" placeholder="Search an item, or paste an inspect link" autocomplete="off" aria-label="Search items or paste an inspect link">
   <div id="status">Loading…</div>
 </header>
 <div class="stage">
@@ -84,6 +91,11 @@
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7m0 0l-3 6m3-6l3 6M7 11h10"/></svg></button>
     <button id="fpBtn" type="button" title="Inspect in first person (F)" aria-pressed="false" aria-label="Inspect in first person">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-1.5a1.5 1.5 0 013 0V11m0-.5a1.5 1.5 0 013 0V12m0 0a1.5 1.5 0 013 0v3a7 7 0 01-7 7h-1a7 7 0 01-6-3.5L3.5 14a1.5 1.5 0 012.6-1.5L8 15"/></svg></button>
+    <label class="iconsel" title="Background"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>
+      <select id="bg" aria-label="Background"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
+      <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
+    <a id="shot" class="iconbtn" href="#" target="_blank" rel="noopener" title="Open a full-size render" aria-label="Open a full-size render">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg></a>
   </div>
   <div class="hint" id="hint"></div>
   <div id="menu" hidden>
@@ -94,16 +106,12 @@
 </div>
 
 <form id="controls" autocomplete="off" onsubmit="return false">
-  <label class="wide">Item <button type="button" class="pick" id="pick"><img id="pickImg" alt=""><span id="pickName"></span></button></label>
+  <button type="button" class="pick" id="pick" title="Change the item"><img id="pickImg" alt=""><span id="pickName"></span></button>
   <label class="wide">Finish <select id="paint"></select></label>
-  <label>Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
+  <label class="narrow">Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
   <label class="wide">Float <span class="wear"><input id="wearRange" type="range" min="0" max="1" step="0.001"><input id="wear" type="number" min="0" max="1" step="0.001"></span></label>
-  <label class="wide">Inspect link <input id="inspect" placeholder="Paste a steam://rungame/730/… link"></label>
-  <label class="wide">Agent <select id="agent"></select></label>
+  <label class="wide" id="agentLabel">Agent <select id="agent"></select></label>
   <label class="wide" id="clipLabel" hidden>Animation <select id="clip"></select></label>
-  <label>Background <select id="bg"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
-    <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
-  <label>Image <a id="shot" href="#" target="_blank" rel="noopener" style="line-height:32px">Open render</a></label>
 </form>
 
 <script type="module">
@@ -232,6 +240,7 @@ function apply() {
   $("equip").disabled = !holdable();
   $("fpBtn").disabled = !inspectable();
   $("clipLabel").hidden = v !== "fp" || $("clip").options.length < 2;
+  $("agentLabel").hidden = v === "item";
   $("hint").innerHTML = !inspectable() ? "Drag to turn · scroll to zoom"
     : v === "fp" ? "<kbd>F</kbd> inspect again · <kbd>Space</kbd> pause · <kbd>Esc</kbd> back"
     : "<kbd>F</kbd> inspect in first person · drag to turn · scroll to zoom";
@@ -350,9 +359,19 @@ $("grid").addEventListener("pointerover", e => {
 });
 $("pick").addEventListener("click", () => openMenu());
 $("search").addEventListener("focus", () => openMenu());
-$("search").addEventListener("input", () => { menu.query = $("search").value.trim(); menu.weapon = null; $("menu").hidden = false; drawMenu(); });
+const isLink = t => /csgo_econ_action_preview|^[\s]*steam:\/\//i.test(t);
+$("search").addEventListener("input", () => {
+  const text = $("search").value.trim();
+  if (isLink(text)) return;  // an inspect link: shown on Enter or paste
+  menu.query = text; menu.weapon = null; $("menu").hidden = false; drawMenu();
+});
+$("search").addEventListener("paste", () => setTimeout(() => { if (isLink($("search").value)) showLink($("search").value.trim()); }, 0));
 $("search").addEventListener("keydown", e => {
-  if (e.key === "Enter") { $("grid").querySelector(".tile")?.click(); $("search").blur(); }
+  if (e.key === "Enter") {
+    if (isLink($("search").value)) showLink($("search").value.trim());
+    else $("grid").querySelector(".tile")?.click();
+    $("search").blur();
+  }
   if (e.key === "Escape") { $("search").value = ""; closeMenu(); $("search").blur(); }
 });
 
@@ -394,18 +413,18 @@ $("seed").addEventListener("change", () => {
 $("wearRange").addEventListener("input", () => { state.wear = Number($("wearRange").value); $("wear").value = state.wear; viewer.setAttribute("wear", state.wear); });
 $("wearRange").addEventListener("change", apply);
 $("wear").addEventListener("change", () => { state.wear = Number($("wear").value) || 0; apply(); });
-$("inspect").addEventListener("change", () => {
-  const link = $("inspect").value.trim();
-  if (!link) return;
+function showLink(link) {
   try {
     fromLink(link);
-    $("inspect").value = "";
+    $("search").value = "";
+    closeMenu();
+    $("search").blur();
     state.clip = null;
     apply();
   } catch (e) {
     status.className = "error"; status.textContent = e.message;
   }
-});
+}
 
 /** The weapon's inspect animations in the Animation box (knives often have several). */
 async function fillClips() {

@@ -194,7 +194,10 @@ bone in the weapon's buy menu pose.
 
 First-person inspects play the weapon's viewmodel "lookat" clips (`inspects/`), resampled at 30
 frames per second: an agent's first-person arms and sleeves are skinned to the viewmodel skeleton
-by bone name (bones the viewmodel lacks follow their nearest ancestor that it has), the sleeves
+by bone name (bones the viewmodel lacks follow their nearest ancestor that it has, except the forearm
+twist bones `arm_lower_<side>_TWIST`/`_TWIST1`, which the game drives procedurally: they take a share
+of the hand's twist round the forearm, a third and two thirds as they sit along it; without them
+wrists and glove cuffs wrapped like a sweet wrapper when the hand turned), the sleeves
 drawn with back faces culled as in the game (the camera sits inside their tubes); the weapon's
 "weapon" bone follows "wpn", and its own bones the clip moves (a bolt, a magazine, a butterfly
 knife's handles and blade) are skinned from the clip. The camera is the game's default viewmodel
