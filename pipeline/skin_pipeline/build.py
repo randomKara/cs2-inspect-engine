@@ -317,7 +317,8 @@ class Build:
         agent_names = [n for n in (agent_names or []) if n in catalog.weapons and catalog.weapons[n].kind == "agent"]
         weapon_data.update(self.build_agents(catalog, agent_names))
         if inspect_clips:
-            inspects.build(self.vpk, self.work, self.out, sorted(n for n, w in catalog.weapons.items() if w.kind == "weapon"), log=self.log)
+            held = {n: w.kind for n, w in catalog.weapons.items() if w.kind in ("weapon", "gloves")}
+            inspects.build(self.vpk, self.work, self.out, sorted(held), log=self.log, kinds=held)
         self.log(f"{len(weapon_data)} weapons")
 
         refs = self.texture_refs(paints, set()) | self.texture_refs(weapon_data, set())

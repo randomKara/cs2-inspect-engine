@@ -625,8 +625,8 @@ export class SkinEngine {
   async inspectAnimation(weapon, weaponData, weaponParts, clip, agentName) {
     const index = await this.fetchJson("inspects/index.json").catch(() => null);
     const name = typeof clip === "string" ? clip : index?.weapons?.[weapon]?.[0];
-    const own = weaponData.weaponBone;
-    if (!name || !index?.clips?.[name] || !own) return null;
+    const own = weaponData.weaponBone;  // gloves have none: they follow the hands' bones
+    if (!name || !index?.clips?.[name] || (!own && weaponData.kind !== "gloves")) return null;
     const header = await this.fetchJson(index.clips[name]);
     const data = new Float32Array(await (await this.fetchOk(header.data)).arrayBuffer());
     // the arms: an agent's first-person meshes (the first agent with some, if none is named)
@@ -645,12 +645,27 @@ export class SkinEngine {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       // arms and gloves (shared materials under /arms/); the sleeves are left out: their upper-arm
       // bones are placed differently by the viewmodel skeleton (open, docs/rendering.md)
+      const gloves = weaponData.kind === "gloves";  // inspecting gloves: the agent's own are replaced
       arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true }))
-        .filter(p => p.info.material.includes("/arms/"));
+        .filter(p => p.info.material.includes("/arms/") && !(gloves && p.info.material.includes("/glove_")));
     }
     for (const p of weaponParts) p.held = true;
+    // the weapon's own bones, moved by the clip (bolt, magazine, a butterfly knife's handles), or
+    // worn gloves' hand bones
+    let weaponBones = null;
+    if (weaponData.skin && weaponParts.some(p => p.info.skinned && p.primitive.skinned)) {
+      const gl = this.gl;
+      weaponBones = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, weaponBones);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, weaponData.skin.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      for (const p of weaponParts) if (p.info.skinned && p.primitive.skinned) p.bones = weaponBones;
+    }
     // a copy: the arms are added to the item's parts afterwards and must not follow the weapon
-    const anim = { header, data, own: invertRigid(rowsToColumns(own)), weaponParts: [...weaponParts], arms, skeleton: fp?.skeleton ?? null,
+    const anim = { header, data, own: own ? invertRigid(rowsToColumns(own)) : null, weaponParts: [...weaponParts], arms,
+      weaponSkin: weaponBones ? weaponData.skin : null, weaponBones,
+      gloves: weaponData.kind === "gloves", skeleton: fp?.skeleton ?? null,
       bonesTexture: arms[0]?.bones ?? null, frame: -1 };
     this.poseInspect(anim, 0);
     return anim;
@@ -673,7 +688,17 @@ export class SkinEngine {
       return world[i];
     };
     const byName = Object.fromEntries(header.bones.map((b, i) => [b, of(i)]));
-    const wpn = byName.wpn;
+    if (anim.gloves && anim.weaponSkin) {  // worn gloves: skinned to the arms' bones by name
+      const sk = anim.weaponSkin;
+      const out = new Float32Array(sk.bones.length * 16);
+      sk.bones.forEach((b, i) => out.set(byName[b] ? mulColumns(byName[b], rowsToColumns(sk.inverseBind[i])) : new Array(16).fill(0), i * 16));
+      const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D, anim.weaponBones);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
+      const identity = new Float32Array(trsColumns([0, 0, 0, 0, 0, 0, 1]));
+      for (const p of anim.weaponParts) p.model = identity;
+    }
+    const wpn = anim.gloves ? null : byName.wpn;
     if (wpn) {
       const rigid = mulColumns(wpn, anim.own);
       const m = new Float32Array(rigid);

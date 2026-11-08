@@ -20,7 +20,7 @@ import numpy as np
 from . import meshes, vrf
 
 CLIP_ROOT = "animation/anims/viewmodel/"
-_LOOKAT = re.compile(r"/lookat0\d_[a-z0-9_]+\.vnmclip_c$")
+_LOOKAT = re.compile(r"/lookat0\d_[a-z0-9_]+\.vnmclip_c$|/arms/inspects/pedestal_gloves_anim\.vnmclip_c$")
 
 # weapon name (without weapon_) -> viewmodel folder, where the names differ
 FOLDERS = {
@@ -40,9 +40,11 @@ def clip_paths(vpk):
     return [p for p in vrf.list_files(vpk, CLIP_ROOT, ["vnmclip_c"]) if _LOOKAT.search(p)]
 
 
-def folder_of(weapon_name, folders):
+def folder_of(weapon_name, folders, kind="weapon"):
     """The viewmodel folder of a weapon: an explicit one, else the folder ending with its name
     (rifle_awp, pistol_deagle...), else the default of its class."""
+    if kind == "gloves":  # the gloves' inspect: the arms turning the hands over
+        return "inspects" if "inspects" in folders else None
     base = weapon_name.removeprefix("weapon_")
     if base in FOLDERS and FOLDERS[base] in folders:
         return FOLDERS[base]
@@ -91,7 +93,7 @@ def read_clip(glb_path):
             "parents": [index.get(parent.get(i), -1) for i in bone_nodes], "data": data}
 
 
-def build(vpk, work_dir, out_dir, weapon_names, log=print):
+def build(vpk, work_dir, out_dir, weapon_names, log=print, kinds=None):
     paths = clip_paths(vpk)
     clip_dir = os.path.join(work_dir, "vmclips")
     todo = [p for p in paths if not os.path.exists(os.path.join(clip_dir, p[:-len(".vnmclip_c")] + ".glb"))]
@@ -119,7 +121,7 @@ def build(vpk, work_dir, out_dir, weapon_names, log=print):
     folders = sorted(by_folder)
     weapons = {}
     for w in weapon_names:
-        f = folder_of(w, folders)
+        f = folder_of(w, folders, (kinds or {}).get(w, "weapon"))
         if f:
             weapons[w] = sorted(by_folder[f])
     with open(os.path.join(folder, "index.json"), "w") as f:

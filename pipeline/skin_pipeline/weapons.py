@@ -186,11 +186,21 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
     if [len(p["indices"]) for p in prims] != [c for c, _, _ in calls]:
         raise ValueError(f"{weapon.name}: draw calls do not match the exported meshes")
     bones = None
-    if weapon.kind == "gloves":  # the pose of the gloves' inventory icon: hands open
+    skin = None
+    held_gloves = []
+    if weapon.kind == "gloves":
+        # worn (first-person inspects): the viewmodel gloves as modelled, skinned to the arms' bones
+        names, inverse_bind, per_prim = meshes.skin_arrays(glb_path)
+        if len(per_prim) == len(prims):
+            for p, sp, call in zip(prims, per_prim, calls):
+                if sp is not None and p["mesh"] == "viewmodel" and materials[call[1]].attributes.get("composite_target") == "true":
+                    held_gloves.append(({**p, **{k: p[k].copy() for k in VERTEX_ARRAYS}, "joints": sp[0], "weights": sp[1],
+                                         "held": True}, call))
+            skin = {"bones": names, "inverseBind": inverse_bind} if held_gloves else None
+        # the pose of the gloves' inventory icon: hands open
         bones = meshes.pose(glb_path, prims, "icon_pose")
     for prim, (_, _, mesh_index) in zip(prims, calls):
         prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
-    skin = None
     if weapon.kind == "weapon" and skeleton_glb and os.path.exists(skeleton_glb):
         # the model's own bones (bolt, magazine, a butterfly knife's handles): inspect animations move them
         names, inverse_bind, per_prim = meshes.skin_arrays(skeleton_glb)
@@ -205,7 +215,7 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
     if weapon.kind == "weapon" and skeleton_glb and module_glbs:
         pairs += stattrak_module(vpk, weapon, skeleton_glb, module_glbs, pairs)
     if weapon.kind == "gloves":
-        pairs = _glove_parts(pairs, materials, bones)
+        pairs = _glove_parts(pairs, materials, bones) + held_gloves
     if weapon.name == "weapon_elite":
         for p, _ in pairs:
             p["joints"] = p["weights"] = None
