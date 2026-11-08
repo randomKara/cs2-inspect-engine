@@ -135,6 +135,7 @@ class Build:
                 self.log(f"  weapon {name} skipped: {e}")
                 continue
             models_out = {}
+            skin = variants.pop("_skin", None)
             for variant, data in variants.items():
                 tmp = os.path.join(self.work, "mesh.tmp.glb")
                 meshes.write_glb(tmp, data["primitives"])
@@ -151,6 +152,7 @@ class Build:
                 **({"view": weapons.view_of(w)} if weapons.view_of(w) else {}),
                 **({"liquidPendulum": pendulum} if (pendulum := self.liquid_pendulum(w, variants)) else {}),
                 **({"stickerSlots": slots} if w.kind == "weapon" and (slots := weapons.sticker_slots(self.vpk, w.model)) else {}),
+                **({"skin": skin} if skin else {}),
                 **({"weaponBone": bone} if (bone := weapons.weapon_bone(w, weapons.glb_path(animated, w.model))) else {}),
                 **({"keychain": frames} if (frames := weapons.keychain_frames(self.vpk, w, weapons.glb_path(animated, w.model), variants)) else {}),
                 "models": models_out,

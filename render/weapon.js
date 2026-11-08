@@ -346,6 +346,8 @@ vec3 liquidBehind(vec3 d, float roughness) {
 // each over the previous ones. Their textures are layers of arrays (one layer per sticker).
 uniform int uStickerCount;
 uniform int uStickerBase;                   // this part's first layer in the arrays (a sticker slab hung on a stickered weapon)
+uniform bool uPatches;                      // csgo_character F_PATCHES (agents): patches on the main UVs
+uniform float uStickerSquash[5];            // patches: the y squash of their place
 uniform sampler2D tStickerInputs;           // g_tStickerWepInputs: r where stickers may go, g cavity
 uniform sampler2D tStickerScratches;        // g_tStickerScratches (r)
 uniform mediump sampler2DArray tStickerColor;    // g_tSticker: color (sRGB), alpha = coverage and wear order
@@ -457,7 +459,7 @@ void main() {
   }
   float underSticker = 0.0;  // how much stickers cover: no iridescence there
   if (uStickerCount > 0) {
-    vec4 inputs = texture(tStickerInputs, vUv);
+    vec4 inputs = uPatches ? vec4(1.0) : texture(tStickerInputs, vUv);
     float allowed = inputs.r;
     vec3 ntBlur = decodeNormal(textureLod(tNormal, vUv, 3.0).rg);  // the weapon's normal, blurred, under the sticker
     float occBlur = textureLod(tOcclusion, vUv, 3.0).r;
@@ -465,12 +467,22 @@ void main() {
       if (i >= uStickerCount || allowed <= 0.0) break;
       vec4 place = uStickerPlace[i];
       if (place.z == 0.0) continue;
-      vec2 d = ((vUv2 - 0.5) - place.xy) * abs(place.z);
+      vec2 d = (((uPatches ? vUv : vUv2) - 0.5) - place.xy) * abs(place.z);
+      if (uPatches) d.y *= uStickerSquash[i];
       float angle = place.w * 6.2831802, cs = cos(angle), sn = sin(angle);
       vec2 suv = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + 0.5;
       if (clamp(suv, 0.0, 1.0) != suv) continue;
       vec3 layer = vec3(suv, float(i + uStickerBase));
       vec4 col = texture(tStickerColor, layer, -1.0);
+      if (uPatches) {  // the game's patch: its color over the body, rough and flat (csgo_character)
+        float a = col.a;
+        albedo = mix(albedo, col.rgb, a);
+        roughness = mix(roughness, 0.7, a);
+        nt = normalize(mix(nt, vec3(0.0, 0.0, 1.0), a));
+        occlusion = mix(occlusion, 1.0, a);
+        underSticker = max(underSticker, a);
+        continue;
+      }
       float rawAlpha = col.a;
       float coverage = clamp(rawAlpha * 12.75, 0.0, 1.0) * allowed;
       if (coverage <= 0.0) continue;
@@ -974,6 +986,8 @@ export class WeaponRenderer {
       const ps = st && part.stickers;  // this part's sticker uniforms (engine.js stickerUniforms)
       setUniform(gl, uniforms.uStickerCount, ps ? ps.count : 0);
       setUniform(gl, uniforms.uStickerBase, ps?.base ?? 0);
+      setUniform(gl, uniforms.uPatches, Boolean(ps?.patches));
+      if (ps?.squash) gl.uniform1fv(uniforms.uStickerSquash.location, ps.squash);
       if (ps) {
         gl.activeTexture(gl.TEXTURE8);
         gl.bindTexture(gl.TEXTURE_2D, ps.inputs);

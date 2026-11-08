@@ -194,6 +194,8 @@ class Catalog:
             image = item.get("image_inventory", "")
             guess = f"models/inventory_items/{image.split('/')[-1]}.vmdl" if image else None
             if player.startswith("agents/models/"):
+                if "customplayertradable" not in self._prefab_chain(entry):
+                    continue  # the map-based defaults: not items anyone owns
                 model, kind = player, "agent"
             elif player.startswith("models/props/crates/"):
                 model, kind = player, "case"
@@ -224,7 +226,7 @@ class Catalog:
                 continue
             item = self._resolved(entry)
             image = item.get("image_inventory")
-            texture = f"panorama/images/econ/{image}_png.vtex" if image else None
+            texture = f"panorama/images/{image}_png.vtex" if image else None  # image: "econ/..."
             if texture and image_exists(texture):
                 out[int(defindex)] = (self.text(item.get("item_name", entry.get("name", defindex))), texture)
         return out

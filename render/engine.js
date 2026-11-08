@@ -232,6 +232,27 @@ function stickerUniforms(target, stickers, data, slots, tints = {}) {
     tint: new Float32Array(tint), flags: new Int32Array(flags) };
 }
 
+/**
+ * The patch uniforms of an agent's body (csgo_character F_PATCHES): a link's sticker slot k is the
+ * material's patch k (g_vPatch<k>Offset, g_flPatch<k>Scale, Rotation in radians, Squash), on the
+ * main UVs. Slots the material leaves at scale 0 are not drawn.
+ */
+function patchUniforms(target, patches) {
+  const first = (v, d = 0) => (Array.isArray(v) ? v[0] : v) ?? d;
+  const place = [], squash = [];
+  patches.forEach(p => {
+    const k = p.slot;
+    const o = Array.isArray(target[`g_vPatch${k}Offset`]) ? target[`g_vPatch${k}Offset`] : [0, 0];
+    place.push(o[0], o[1], first(target[`g_flPatch${k}Scale`]), first(target[`g_flPatch${k}Rotation`]) / (2 * Math.PI));
+    squash.push(first(target[`g_flPatch${k}Squash`], 1));
+  });
+  while (place.length < 20) place.push(0, 0, 0, 0);
+  while (squash.length < 5) squash.push(1);
+  const zeros = n => new Float32Array(n);
+  return { count: patches.length, place: new Float32Array(place), squash: new Float32Array(squash), wear: zeros(20), look: zeros(20),
+    tint: new Float32Array(15).fill(1), flags: new Int32Array(5) };
+}
+
 /** 4x4 product of row-major matrices (arrays of 16). */
 function mul4(a, b) {
   const out = new Array(16).fill(0);
@@ -430,14 +451,15 @@ export class SkinEngine {
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
    */
-  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex }) {
+  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex, patches }) {
     const [weaponData, paintData] = await Promise.all([
       weapon === "@card" ? this.cardItem(stickerList(stickers)[0])
         : weapon === "@icon" ? this.iconItem(defindex) : this.fetchJson(`weapons/${weapon}.json`),
       paint ? this.fetchJson(`paints/${paint}.json`) : null,
     ]);
     const models = weaponData.models;
-    const chosen = variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
+    // in hands (equipped view, first-person inspect), a knife is drawn as modelled ("held")
+    const chosen = (agent || inspect) && models.held ? "held" : variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
     const model = models[chosen] ?? models.hd ?? Object.values(models)[0];
     const primitives = model.primitives ?? await this.mesh(model.mesh);
 
@@ -450,7 +472,9 @@ export class SkinEngine {
     if (weaponData.kind === "agent" && !agent) {
       // an agent on its own, as the game's inspect view shows it: holding a Desert Eagle in its
       // main menu pistol pose
-      return this.load({ weapon: "weapon_deagle", agent: weapon, pose: pose ?? (weaponData.team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle") });
+      // (an agent link's stickers are its patches)
+      return this.load({ weapon: "weapon_deagle", agent: weapon, patches: stickers,
+        pose: pose ?? (weaponData.team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle") });
     }
     let anim = null;
     if (inspect) {
@@ -462,6 +486,7 @@ export class SkinEngine {
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
     this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
       stickers: stickerList(stickers), keychains: keychains ?? [], agent: anim ? null : agent ?? null, pose: pose ?? null, anim,
+      patches: stickerList(patches).slice(0, 3),
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
     await Promise.all([this.prepare(), this.prepareStickers()]);
     if (first) this.frame();
@@ -609,10 +634,14 @@ export class SkinEngine {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, fp.skeleton.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true }));
+      // arms and gloves (shared materials under /arms/); the sleeves are left out: their upper-arm
+      // bones are placed differently by the viewmodel skeleton (open, docs/rendering.md)
+      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true }))
+        .filter(p => p.info.material.includes("/arms/"));
     }
     for (const p of weaponParts) p.held = true;
-    const anim = { header, data, own: invertRigid(rowsToColumns(own)), weaponParts, arms, skeleton: fp?.skeleton ?? null,
+    // a copy: the arms are added to the item's parts afterwards and must not follow the weapon
+    const anim = { header, data, own: invertRigid(rowsToColumns(own)), weaponParts: [...weaponParts], arms, skeleton: fp?.skeleton ?? null,
       bonesTexture: arms[0]?.bones ?? null, frame: -1 };
     this.poseInspect(anim, 0);
     return anim;
@@ -637,8 +666,20 @@ export class SkinEngine {
     const byName = Object.fromEntries(header.bones.map((b, i) => [b, of(i)]));
     const wpn = byName.wpn;
     if (wpn) {
-      const m = new Float32Array(mulColumns(wpn, anim.own));
-      for (const p of anim.weaponParts) p.model = m;
+      const rigid = mulColumns(wpn, anim.own);
+      const m = new Float32Array(rigid);
+      const identity = new Float32Array(trsColumns([0, 0, 0, 0, 0, 0, 1]));
+      for (const p of anim.weaponParts) p.model = p.bones === anim.weaponBones && anim.weaponBones ? identity : m;
+      if (anim.weaponSkin) {
+        // a bone the clip moves: placed relative to the weapon's root, the root on "wpn"
+        const root = byName.weapon ? mulColumns(wpn, invertRigid(byName.weapon)) : null;
+        const sk = anim.weaponSkin;
+        const out = new Float32Array(sk.bones.length * 16);
+        sk.bones.forEach((b, i) => out.set(root && byName[b] ? mulColumns(mulColumns(root, byName[b]), rowsToColumns(sk.inverseBind[i])) : rigid, i * 16));
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_2D, anim.weaponBones);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
+      }
     }
     if (anim.skeleton && anim.bonesTexture) {
       // A bone of the character skeleton the viewmodel lacks (clavicle, spine...) moves with its
@@ -794,7 +835,8 @@ export class SkinEngine {
     const own = item.stickers;
     const slab = item.parts.some(p => p.attached && p.info.target?.F_STICKERS) && item.keychains?.[0]?.wrappedSticker
       ? stickerList([{ slot: 0, stickerId: item.keychains[0].wrappedSticker }]) : [];
-    const stickers = [...own, ...slab];
+    const patches = item.patches ?? [];
+    const stickers = [...own, ...slab, ...patches];
     if (!stickers.length) {
       this.renderer.stickers = null;
       for (const part of item.parts) part.stickers = null;
@@ -821,6 +863,11 @@ export class SkinEngine {
     const tints = data.some(d => d?.kind === "graffiti") ? await this.fetchJson("stickers/tints.json") : {};
     await Promise.all(item.parts.map(async part => {
       const target = part.info.target ?? {};
+      if (part.agent && target.F_PATCHES && patches.length) {  // an agent's patches, on its body
+        const base = own.length + slab.length;
+        part.stickers = { ...patchUniforms(target, patches), base, patches: true, inputs: this.defaults.white };
+        return;
+      }
       const mine = part.attached ? slab : own;
       if (!target.F_STICKERS || !part.primitive.stickerUv || !mine.length) { part.stickers = null; return; }
       const [inputs, scratch] = await Promise.all([this.texture(target.g_tStickerWepInputs, false),

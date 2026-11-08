@@ -119,9 +119,10 @@ function apply() {
   for (const k of ["weapon", "seed", "wear"]) viewer.setAttribute(k, state[k]);
   // stickers and a charm come from an inspect link; while they are shown, the URL carries a link
   // of the item as it is now (seed and wear included)
-  state.inspect = state.stickers.length || state.keychains.length ? encodeInspectLink({
+  state.inspect = state.stickers.length || state.keychains.length || state.customName ? encodeInspectLink({
     defindex: index.weapons[state.weapon]?.defindex, paintIndex: index.paints[state.paint]?.index ?? 0,
-    paintSeed: state.seed, paintWear: state.wear, stickers: state.stickers, keychains: state.keychains }) : null;
+    paintSeed: state.seed, paintWear: state.wear, stickers: state.stickers, keychains: state.keychains,
+    ...(state.customName ? { customName: state.customName } : {}) }) : null;
   for (const k of ["stickers", "keychains"]) {
     if (state[k].length) viewer.setAttribute(k, JSON.stringify(state[k])); else viewer.removeAttribute(k);
   }
@@ -142,13 +143,13 @@ function apply() {
 }
 
 // Any change made by hand leaves the inspect link: its stickers and charm go with it.
-const leaveLink = () => Object.assign(state, { inspect: null, stickers: [], keychains: [] });
+const leaveLink = () => Object.assign(state, { inspect: null, stickers: [], keychains: [], customName: null });
 
 /** Shows the item of an inspect link (stickers and charm included). */
 function fromLink(link) {
   const item = itemFromInspect(decodeInspectLink(link), index);
   Object.assign(state, { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear,
-    stickers: item.stickers ?? [], keychains: item.keychains ?? [], inspect: link });
+    stickers: item.stickers ?? [], keychains: item.keychains ?? [], inspect: link, customName: item.customName ?? null });
 }
 
 // Start from the URL when it names an item or carries an inspect link.
@@ -197,7 +198,9 @@ $("inspect").addEventListener("change", () => {
 viewer.addEventListener("skin-load", e => {
   const it = byKey.get(e.detail.weapon), p = index.paints[e.detail.paint];
   status.className = "";
-  status.textContent = `${it?.label ?? e.detail.weapon}${p ? " | " + p.displayName : ""} · ${Math.round(e.detail.ms)} ms`;
+  // a name tag shows as the game shows it: the name, in quotes, under the item's name
+  const tag = state.customName ? ` “${state.customName}”` : "";
+  status.textContent = `${it?.label ?? e.detail.weapon}${p ? " | " + p.displayName : ""}${tag} · ${Math.round(e.detail.ms)} ms`;
 });
 viewer.addEventListener("skin-error", e => { status.className = "error"; status.textContent = e.detail?.message ?? "Could not load this item"; });
 

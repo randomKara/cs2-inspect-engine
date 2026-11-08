@@ -75,6 +75,40 @@ def model_primitives(path):
     return out
 
 
+def skin_arrays(path):
+    """The skinning of a .glb exported with its skeleton: (bone names, inverse bind matrices
+    (row-major 16 each), and per primitive (joints as indices into the names, normalised weights)
+    or None). Primitives in file order, as model_primitives() reads them."""
+    doc, binary = read_glb(path)
+    nodes = doc["nodes"]
+    skin_of = {n["mesh"]: n["skin"] for n in nodes if "mesh" in n and "skin" in n}
+    names, ibm, per_prim = [], {}, []
+    for mesh_index, mesh in enumerate(doc["meshes"]):
+        skin = doc["skins"][skin_of[mesh_index]] if mesh_index in skin_of else None
+        remap = None
+        if skin:
+            inverse = accessor(doc, binary, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+            remap = []
+            for k, j in enumerate(skin["joints"]):
+                name = nodes[j]["name"]
+                if name not in names:
+                    names.append(name)
+                    ibm[name] = [round(float(x), 7) for x in inverse[k].reshape(-1)]
+                remap.append(names.index(name))
+            remap = np.array(remap)
+        for prim in mesh["primitives"]:
+            a = prim["attributes"]
+            if remap is None or "JOINTS_0" not in a:
+                per_prim.append(None)
+                continue
+            w = accessor(doc, binary, a["WEIGHTS_0"]).astype(np.float64)
+            if doc["accessors"][a["WEIGHTS_0"]]["componentType"] != 5126:
+                w /= np.iinfo(_COMPONENT[doc["accessors"][a["WEIGHTS_0"]]["componentType"]]).max
+            w /= np.maximum(w.sum(axis=1, keepdims=True), 1e-9)
+            per_prim.append((remap[accessor(doc, binary, a["JOINTS_0"]).astype(np.int64)], w.astype(np.float32)))
+    return names, [ibm[n] for n in names], per_prim
+
+
 def _trs(t=(0, 0, 0), r=(0, 0, 0, 1), sc=(1, 1, 1)):
     """4x4 matrix of a glTF translation, rotation (quaternion x, y, z, w) and scale."""
     x, y, z, w = r

@@ -146,8 +146,8 @@ def sticker_slots(vpk, model):
 def weapon_bone(weapon, skeleton_glb):
     """The glTF world matrix (row-major) of the model's "weapon" bone, which the game merges with
     a character's "wpn" bone when the weapon is held; None for models the pipeline poses."""
-    if weapon.kind != "weapon" or is_knife(weapon) or weapon.name in VIEWS or not skeleton_glb or not os.path.exists(skeleton_glb):
-        return None
+    if weapon.kind != "weapon" or weapon.name in VIEWS or not skeleton_glb or not os.path.exists(skeleton_glb):
+        return None  # knives: their "held" variant is as modelled
     bones = meshes.node_worlds(skeleton_glb)
     m = bones.get("weapon")
     return [round(float(x), 6) for x in np.asarray(m).reshape(-1)] if m is not None else None
@@ -190,6 +190,15 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
         bones = meshes.pose(glb_path, prims, "icon_pose")
     for prim, (_, _, mesh_index) in zip(prims, calls):
         prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
+    skin = None
+    if weapon.kind == "weapon" and skeleton_glb and os.path.exists(skeleton_glb):
+        # the model's own bones (bolt, magazine, a butterfly knife's handles): inspect animations move them
+        names, inverse_bind, per_prim = meshes.skin_arrays(skeleton_glb)
+        if len(per_prim) == len(prims) and all(sp is None or len(sp[0]) == len(p["positions"]) for sp, p in zip(per_prim, prims)):
+            for p, sp in zip(prims, per_prim):
+                if sp is not None:
+                    p["joints"], p["weights"] = sp
+            skin = {"bones": names, "inverseBind": inverse_bind}
     if weapon.kind == "weapon":
         meshes.drop_stray_ammo(prims)
     pairs = list(zip(prims, calls))
@@ -198,15 +207,25 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
     if weapon.kind == "gloves":
         pairs = _glove_parts(pairs, materials, bones)
     if weapon.name == "weapon_elite":
+        for p, _ in pairs:
+            p["joints"] = p["weights"] = None
         pairs = _dual_pistols(pairs)
+    held = []
     if is_knife(weapon):
+        # as modelled (in the hand): variant "held", for the equipped view and first-person inspects
+        source = "legacy" if all("legacy" in p["mesh"] for p, _ in pairs) else "hd"  # some knives only have a legacy mesh
+        held = [({**p, **{k: p[k].copy() for k in VERTEX_ARRAYS}, "held": True}, c) for p, c in pairs
+                if ("legacy" in p["mesh"]) == (source == "legacy")]
+        for p, _ in pairs:  # posed for the inspect view: no longer in their bind pose
+            p["joints"] = p["weights"] = None
         pairs = _knife_parts(pairs, mirror=weapon.name in MIRRORED_KNIVES, dagger_pair=weapon.name == "weapon_knife_push")
+    pairs = pairs + held
 
     variants = {}
     for prim, (_, material_path, _) in pairs:
         if not len(prim["indices"]):  # emptied (e.g. spare ammunition removed)
             continue
-        variant = "legacy" if "legacy" in prim["mesh"] else "hd"
+        variant = "held" if prim.get("held") else "legacy" if "legacy" in prim["mesh"] else "hd"
         material = materials[material_path]
         inputs_path = material.attributes.get("composite_inputs")
         inputs_path = inputs_path if isinstance(inputs_path, str) and inputs_path != "none" else None
@@ -226,9 +245,13 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
             part["facing"] = [round(float(x), 3) for x in n / max(float(np.linalg.norm(n)), 1e-9)]
         prim.update(material=material_path, role=role,
                     sticker_uv=bool(material.features.get("F_STICKERS") or material.features.get("F_DECAL_TEXTURE")))
+        if prim.get("joints") is not None:
+            part["skinned"] = True
         v = variants.setdefault(variant, {"primitives": [], "parts": []})
         v["primitives"].append(prim)
         v["parts"].append(part)
+    if skin:
+        variants["_skin"] = skin
     return variants
 
 
