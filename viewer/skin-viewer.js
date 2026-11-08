@@ -7,6 +7,8 @@
  * Attributes: assets, weapon, paint, seed, wear, variant ("hd" | "legacy"), quality ("auto" | "high" | "low"),
  * or inspect (a CS2 inspect link that carries the item data; it overrides weapon, paint, seed and wear),
  * stattrak (a kill count: shows the StatTrak module and its counter; inspect links carry it),
+ * agent (item_<defindex>: the "equipped" view, the agent holding the item; pose: a poses/index.json name),
+ * anim (the first-person inspect animation: "1" for the weapon's first clip, or a clip name; it loops),
  * stickers and keychains (JSON lists, as decodeInspectLink returns them: [{ slot, stickerId, wear,
  * rotation, offsetX, offsetY }], [{ stickerId, pattern, offsetX, offsetY, offsetZ }]; inspect links carry them),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, one of
@@ -27,7 +29,7 @@ import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
 import { backgroundColors, backgroundCss } from "./backgrounds.js";
 
-const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak", "stickers", "keychains"];
+const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak", "stickers", "keychains", "agent", "pose", "anim"];
 
 const jsonList = text => { try { const v = JSON.parse(text ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
 
@@ -93,6 +95,9 @@ class SkinViewer extends HTMLElement {
       stattrak: this.getAttribute("stattrak") ?? undefined,  // the counter value: shows the StatTrak module
       stickers: jsonList(this.getAttribute("stickers")),
       keychains: jsonList(this.getAttribute("keychains")),
+      agent: this.getAttribute("agent") || undefined,
+      pose: this.getAttribute("pose") || undefined,
+      inspect: this.getAttribute("anim") ? (this.getAttribute("anim") === "1" ? true : this.getAttribute("anim")) : undefined,
     };
   }
 
@@ -139,11 +144,15 @@ class SkinViewer extends HTMLElement {
       this.resize();
       this.applyBackground();
     }
-    const item = inspect ? itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")) : this.item;
+    const own = this.item;
+    const item = inspect
+      ? { ...itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")), agent: own.agent, pose: own.pose, inspect: own.inspect }
+      : own;
     const start = performance.now();
     const loaded = this.engine.item;
-    const sameModel = loaded && loaded.weapon === item.weapon && item.weapon !== "@card" && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
-      && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? []);  // a charm is a model: a new load
+    const sameModel = loaded && loaded.weapon === item.weapon && !item.weapon.startsWith("@") && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
+      && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? [])  // a charm is a model: a new load
+      && (loaded.agent ?? undefined) === item.agent && (loaded.pose ?? undefined) === item.pose && !loaded.anim && !item.inspect;
     if (sameModel) {
       // Changes in quick succession (a slider being dragged) are painted as drafts; the last one
       // is painted again in full once they stop.

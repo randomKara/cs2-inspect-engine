@@ -141,6 +141,10 @@ function shotParams(query) {
   if (pose && !/^[a-z0-9_]+$/.test(pose)) throw new RangeError("bad pose name");
   if (agent) params.agent = agent;
   if (pose) params.pose = pose;
+  // a first-person inspect animation (anim=1: the weapon's first clip, or a clip name) at a frame
+  const anim = query.get("anim");
+  if (anim && !/^(1|[a-z0-9_]+)$/.test(anim)) throw new RangeError("bad anim");
+  if (anim) { params.anim = anim === "1" ? true : anim; params.frame = Math.round(num("frame", 60, 0, 10000)); }
   if (query.get("inspect")) return { ...params, inspect: query.get("inspect") };
   const weapon = query.get("weapon");
   if (!weapon || !/^[a-z0-9_]+$/.test(weapon)) throw new RangeError("weapon (e.g. weapon_ak47) or inspect is required");

@@ -229,6 +229,8 @@ export function itemFromInspect(decoded, index) {
     return { weapon: name, paint: null, seed: 0, wear: 0, stickers: [], keychains: [] };
   }
   const weapon = Object.entries(index.weapons).find(([, w]) => w.defindex === decoded.defindex)?.[0];
+  // an item without a model of its own (a key, a pass, a capsule...): its inventory image
+  if (!weapon && index.icons?.[decoded.defindex]) return { weapon: "@icon", defindex: decoded.defindex, paint: null, seed: 0, wear: 0, stickers: [], keychains: [] };
   if (!weapon) throw new Error(`unknown weapon defindex ${decoded.defindex}`);
   const paint = Object.entries(index.paints).find(([, p]) => p.index === decoded.paintIndex)?.[0] ?? null;
   // StatTrak: the link carries a kill counter (fields 9 and 10), whatever its value

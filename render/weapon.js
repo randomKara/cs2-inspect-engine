@@ -383,6 +383,10 @@ vec3 decodeStickerNormal(vec2 e) {
 void main() {
   vec4 albedoTexel = texture(tAlbedo, vUv);
   if (uAlphaTest > 0.0 && albedoTexel.a < uAlphaTest) discard;
+  if (uLayout == 5) {  // an inventory image, as it is
+    outColor = vec4(linearToSrgb(albedoTexel.rgb), 1.0);
+    return;
+  }
   vec3 albedo = albedoTexel.rgb * uColorTint;
   if (uAdjust) albedo = adjustColor(albedo, texture(tTintMask, vUv).r);
   vec4 rm = texture(tRoughMetal, vUv);

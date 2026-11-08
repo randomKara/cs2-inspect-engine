@@ -149,9 +149,55 @@ highlights with deep metallic colors, which the sharp rig keeps.
 | Normal decoding | checked against ValveResourceFormat |
 | Weapon render (lighting, pearlescence) | approximation, calibrated against CS2 inspect captures |
 | Gloves (composite, pose, cloth) | the game's glove composite shader; pose and cloth lobe approximate (no inspect animation) |
+| Stickers | the game's sticker shading; placement checked on 14 market links and 40 test links in CS2 |
+| Charms on weapons | placement checked in CS2; the chain's swing is not simulated |
+| Cases, coins, pins, music kits | csgo_vertexlitgeneric / csgo_complex read as their textures say; studio lighting |
+| Agents, equipped view | the game's meshes and poses; skinning exact; patches on agents not yet drawn |
 | Pattern sRGB reads | from the per-style declarations of the shader reconstruction: linear for styles 1, 2, 4, 5 and `S_USE_ALL_MASKS`, sRGB for patina age |
 | Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
 | `g_flUvScale1` (vertex shader) vs `g_flWeaponLength1 / 36` (pixel shader) | checked against CS2 captures |
+
+## Stickers (csgo_weapon F_STICKERS)
+
+The weapon shader's sticker block is ported from the game's decompiled `csgo_weapon` pixel
+shader (static combo S_STICKERS): each sticker is projected through the mesh's second texture
+coordinates (TEXCOORD_1, a side view of the whole gun), `((uv2 - 0.5) - offset) * scale`, turned
+by its rotation (turns); drawn where the weapon's sticker mask (`g_tStickerWepInputs` r) allows
+and its own alpha (×12.75, the wear order above 0.078) covers; then the material's PBR color
+fitting (albedo levels: the shader's constants), foil (metallic, tint from `g_vColorTint`,
+`g_flTintSaturate` used as 1 - value as its Expression says), holo (a spectrum texture looked up
+by the view and the key light), glitter, paper backing and wear (scratches, cavity, wear bias).
+Up to five, in the link's order, each over the previous ones; their textures are layers of
+texture arrays. Left out: the editor's peel animation and highlights, the mip-dependent edge
+parallax (a slight thickening).
+
+Placement, measured against CS2 captures (2026-11-08, `golden/`): a link's sticker slot names a
+place of the model's `StickerMarkup` keyvalues for the mesh shown (hd or legacy), and the link's
+offsets move it in the same units. Slots beyond the four default places exist on some models
+only (the MAC-10's slot 4 is its slot 1 place; the M4A4's legacy mesh has 4-6; the AK-47 none):
+an unknown slot is not drawn, as in the game. The link's `scale` has no visible effect. A link's
+rotation is in degrees. Charms: a link's keychain offsets are a point of the weapon model's own
+frame (inches), all zero meaning the model's `keychain` attachment.
+
+Items with no 3D model of their own in the game's inspect view (a sticker, a patch, a graffiti)
+are drawn on a card with the same sticker shading: a sticker's paper backing, a patch's card, a
+light wall for graffiti (the texture tinted by the link's tint, `stickers/tints.json`).
+
+## Agents, equipped view, first-person inspects
+
+Agents are skinned on the GPU (4 bones per vertex, bone matrices in a float texture). Poses are
+the first frame of the game's UI animations (`poses/`: main menu idles per weapon class, buy menu
+poses per weapon), read once from one agent exported with its 2,000+ clips; every agent shares the
+bone names. An agent on its own holds a Desert Eagle in its main menu pistol pose, as the game's
+inspect view shows it. The equipped view puts the weapon's "weapon" bone on the agent's "wpn"
+bone in the weapon's buy menu pose.
+
+First-person inspects play the weapon's viewmodel "lookat" clips (`inspects/`), resampled at 30
+frames per second: an agent's first-person arms are skinned to the viewmodel skeleton by bone
+name (bones the viewmodel lacks follow their nearest ancestor that it has), the weapon follows
+"wpn", the camera sits at the viewmodel's origin. Approximate: the weapon's own moving parts
+(bolt, magazine) stay still; the sleeves are hidden where the viewmodel has no bones for them;
+knives are drawn as posed for the inspect view, not as held (open).
 
 ## Liquid (csgo_simple_liquid)
 

@@ -92,7 +92,10 @@ accepts (`csgo_econ_action_preview`); `decodeInspectLink` reads one, offline.
 
 ```
 GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&seed=661&wear=0.15
-GET /v1/shot?inspect=<inspect link, URL-encoded>      weapons, gloves and charms
+GET /v1/shot?inspect=<inspect link, URL-encoded>      any item: weapons (stickers, charm), gloves, charms, agents,
+                                                      cases, coins, pins, music kits, stickers, patches, graffiti
+GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&agent=item_5105      held by an agent
+GET /v1/shot?weapon=weapon_ak47&paint=aq_oiled&anim=1&frame=40      first-person inspect
 GET /v1/shot?weapon=kc_db_8ball&seed=54321           a charm: its name, its pattern as seed
 GET /v1/health
 ```
@@ -102,6 +105,9 @@ GET /v1/health
 | `weapon`, `paint`, `seed`, `wear`, `variant` | | as for the web component |
 | `inspect` | | instead of the four above (a StatTrak link shows its module and counter) |
 | `stattrak` | | a kill count: shows the StatTrak module with that counter |
+| `agent` | | `item_<defindex>`: the "equipped" view, that agent holding the weapon (its buy menu pose) |
+| `pose` | | a pose of `assets/poses/index.json` (the game's menu animations), for `agent` or an agent item |
+| `anim`, `frame` | | the first-person inspect animation: `1` (the weapon's first clip) or a clip of `assets/inspects/index.json`, at a frame (30 per second; default 60) |
 | `width`, `height` | 1280, 720 | at most `MAX_PIXELS` (3840×2160) |
 | `format` | `webp` | `webp`, `png` or `jpeg` |
 | `quality` | 0.92 | lossy formats |

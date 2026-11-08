@@ -430,9 +430,10 @@ export class SkinEngine {
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
    */
-  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose }) {
+  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex }) {
     const [weaponData, paintData] = await Promise.all([
-      weapon === "@card" ? this.cardItem(stickerList(stickers)[0]) : this.fetchJson(`weapons/${weapon}.json`),
+      weapon === "@card" ? this.cardItem(stickerList(stickers)[0])
+        : weapon === "@icon" ? this.iconItem(defindex) : this.fetchJson(`weapons/${weapon}.json`),
       paint ? this.fetchJson(`paints/${paint}.json`) : null,
     ]);
     const models = weaponData.models;
@@ -442,17 +443,25 @@ export class SkinEngine {
 
     const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
     parts.push(...await this.charmParts(weaponData, chosen, keychains));
+    if (weaponData.aspect && weaponData.aspect !== 1) {  // an inventory image: the card takes its shape
+      const m = new Float32Array([weaponData.aspect, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      for (const p of parts) p.model = m;
+    }
     if (weaponData.kind === "agent" && !agent) {
       // an agent on its own, as the game's inspect view shows it: holding a Desert Eagle in its
       // main menu pistol pose
       return this.load({ weapon: "weapon_deagle", agent: weapon, pose: pose ?? (weaponData.team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle") });
     }
-    if (agent) {
+    let anim = null;
+    if (inspect) {
+      anim = await this.inspectAnimation(weapon, weaponData, parts, inspect, agent);
+      if (anim) parts.push(...anim.arms);
+    } else if (agent) {
       parts.push(...await this.equip(weapon, weaponData, parts, agent, pose));
     }
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null);
     this.item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
-      stickers: stickerList(stickers), keychains: keychains ?? [], agent: agent ?? null, pose: pose ?? null,
+      stickers: stickerList(stickers), keychains: keychains ?? [], agent: anim ? null : agent ?? null, pose: pose ?? null, anim,
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
     await Promise.all([this.prepare(), this.prepareStickers()]);
     if (first) this.frame();
@@ -477,6 +486,20 @@ export class SkinEngine {
       name: "@card", kind: "card", displayName: data?.displayName ?? "", view: { front: [0, 0, 1], up: [0, 1, 0] },
       stickerSlots: { hd: [{ slot: 0, ...place }] },
       models: { hd: { primitives: [this.cardPrimitive()], parts: [{ role: "plain", shader: "csgo_vertexlitgeneric", target, attributes: {} }] } },
+    };
+  }
+
+  /**
+   * An item drawn as its inventory image (index.json "icons"): the game's own picture of it,
+   * unlit, its transparent parts cut out.
+   */
+  async iconItem(defindex) {
+    const index = await this.fetchJson("index.json");
+    const [displayName, url, width = 1, height = 1] = index.icons?.[defindex] ?? ["", null];
+    const target = { g_tColor: url ? { url } : null, F_UNLIT: 1, F_ALPHA_TEST: 1, g_flAlphaTestReference: 0.5 };
+    return {
+      name: "@icon", kind: "card", displayName, view: { front: [0, 0, 1], up: [0, 1, 0] }, aspect: width / height,
+      models: { hd: { primitives: [this.cardPrimitive()], parts: [{ role: "plain", shader: "unlit", target, attributes: {} }] } },
     };
   }
 
@@ -558,6 +581,93 @@ export class SkinEngine {
     const model = agentData.models.hd;
     const primitives = await this.mesh(model.mesh);
     return model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: bones.texture, agent: true }));
+  }
+
+  /**
+   * A first-person inspect animation (inspects/index.json: the game's "lookat" clips of each
+   * weapon's viewmodel): the clip, an agent's first-person arms skinned to it, the weapon on its
+   * "wpn" bone. clip: a clip name, or true for the weapon's first one. Null when the weapon has none.
+   */
+  async inspectAnimation(weapon, weaponData, weaponParts, clip, agentName) {
+    const index = await this.fetchJson("inspects/index.json").catch(() => null);
+    const name = typeof clip === "string" ? clip : index?.weapons?.[weapon]?.[0];
+    const own = weaponData.weaponBone;
+    if (!name || !index?.clips?.[name] || !own) return null;
+    const header = await this.fetchJson(index.clips[name]);
+    const data = new Float32Array(await (await this.fetchOk(header.data)).arrayBuffer());
+    // the arms: an agent's first-person meshes (the first agent with some, if none is named)
+    const all = await this.fetchJson("index.json");
+    const agentKey = agentName ?? Object.entries(all.weapons).find(([, w]) => w.kind === "agent")?.[0];
+    const agentData = agentKey ? await this.fetchJson(`weapons/${agentKey}.json`) : null;
+    const fp = agentData?.models?.firstperson;
+    let arms = [];
+    if (fp) {
+      const primitives = await this.mesh(fp.mesh);
+      const gl = this.gl;
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, fp.skeleton.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true }));
+    }
+    for (const p of weaponParts) p.held = true;
+    const anim = { header, data, own: invertRigid(rowsToColumns(own)), weaponParts, arms, skeleton: fp?.skeleton ?? null,
+      bonesTexture: arms[0]?.bones ?? null, frame: -1 };
+    this.poseInspect(anim, 0);
+    return anim;
+  }
+
+  /** Puts an inspect animation at a frame: the arms' bones and the weapon's place. */
+  poseInspect(anim, frame) {
+    if (anim.frame === frame) return;
+    anim.frame = frame;
+    const { header, data } = anim;
+    const n = header.bones.length;
+    const world = new Array(n);
+    const of = i => {
+      if (!world[i]) {
+        const o = (frame * n + i) * 7;
+        const local = trsColumns(data.subarray(o, o + 7));
+        const p = header.parents[i];
+        world[i] = p >= 0 ? mulColumns(of(p), local) : local;
+      }
+      return world[i];
+    };
+    const byName = Object.fromEntries(header.bones.map((b, i) => [b, of(i)]));
+    const wpn = byName.wpn;
+    if (wpn) {
+      const m = new Float32Array(mulColumns(wpn, anim.own));
+      for (const p of anim.weaponParts) p.model = m;
+    }
+    if (anim.skeleton && anim.bonesTexture) {
+      // A bone of the character skeleton the viewmodel lacks (clavicle, spine...) moves with its
+      // nearest ancestor the clip has (same skinning matrix: rigidly attached), else with the arm
+      // of its side; else its vertices collapse (unseen in first person).
+      const sk = anim.skeleton;
+      const skin = new Array(sk.bones.length);
+      const skinOf = i => {
+        if (skin[i] !== undefined) return skin[i];
+        const b = sk.bones[i];
+        if (byName[b]) skin[i] = mulColumns(byName[b], rowsToColumns(sk.inverseBind[i]));
+        else {
+          let a = sk.parents[i];
+          while (a >= 0 && !byName[sk.bones[a]]) a = sk.parents[a];
+          if (a >= 0) skin[i] = skinOf(a);
+          else {
+            const side = /_L$|_l$/.test(b) ? "arm_upper_L" : /_R$|_r$/.test(b) ? "arm_upper_R" : null;
+            const k = side ? sk.bones.indexOf(side) : -1;
+            skin[i] = k >= 0 && byName[side] ? skinOf(k) : new Array(16).fill(0);
+          }
+        }
+        return skin[i];
+      };
+      const out = new Float32Array(sk.bones.length * 16);
+      sk.bones.forEach((_, i) => out.set(skinOf(i), i * 16));
+      const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D, anim.bonesTexture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
+    }
   }
 
   /**
@@ -759,7 +869,7 @@ export class SkinEngine {
         part.roughMetalSrgb = false;
         const shader = part.info.shader ?? "";
         part.layout = shader.startsWith("csgo_character") ? 1 : shader === "csgo_weapon" ? 2 : shader === "csgo_simple_liquid" ? 3
-          : GENERIC_SHADERS.has(shader) ? 4 : 0;
+          : GENERIC_SHADERS.has(shader) ? 4 : shader === "unlit" ? 5 : 0;
         part.metal = [roughMetal ? 1 : 0, first(target.g_flMetalness)];
         part.adjustments = colorAdjustments(target, part.info.dynamic, part.seed ?? seed);
         part.liquidValues = part.layout === 3 ? liquidValues(target, part.info.dynamic) : null;  // per view, in render()
@@ -976,6 +1086,15 @@ export class SkinEngine {
   }
 
   camera() {
+    if (this.item?.anim) {
+      // first person: the eye at the viewmodel's origin, looking along the game's forward (glTF +z)
+      const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+      const fov = (54 * Math.PI) / 180;  // vertical; the game's viewmodel FOV (68) is horizontal at 16:9
+      const position = [0, 0, 0], forward = [0, 0, -1], up = [0, 1, 0], right = vec3.normalize(vec3.cross(up, forward));
+      const tanUp = Math.tan(fov / 2);
+      return { viewProjection: multiply(perspective(fov, aspect, 0.01, 10), lookAt(position, [0, 0, 1], up)), position,
+        basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop: { x: 0, y: 0, zoom: 1 } };
+    }
     const { distance, target } = this.orbit;
     const { forward, right, up } = this.basis();
     const position = vec3.add(target, vec3.scale(forward, distance));
@@ -993,7 +1112,7 @@ export class SkinEngine {
 
   /** Whether the item moves by itself (a liquid): the page then calls tick() and render() each frame. */
   animated() {
-    return Boolean(this.item?.parts.some(p => p.liquidValues));
+    return Boolean(this.item?.anim || this.item?.parts.some(p => p.liquidValues));
   }
 
   /** Sets the clock that liquids move with (seconds; null keeps them still, as in screenshots). */
@@ -1003,6 +1122,12 @@ export class SkinEngine {
 
   render() {
     if (!this.item) return;
+    const anim = this.item.anim;
+    if (anim) {  // the inspect animation at the clock (looping), or at a fixed frame (screenshots)
+      const h = anim.header;
+      const frame = this.inspectFrame ?? Math.floor((this.clock ?? 0) * h.fps) % h.frames;
+      this.poseInspect(anim, Math.max(0, Math.min(h.frames - 1, frame)));
+    }
     // parts still being painted (a newer prepare() took over) are not drawn yet; the StatTrak
     // module only on StatTrak items, its display showing the counter
     const stattrak = this.item.stattrak;

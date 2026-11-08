@@ -60,13 +60,14 @@ def _local(node):
     return [round(float(v), 6) for v in list(t) + list(r)]
 
 
-def read_agent(glb_path):
-    """The agent's skeleton and its third-person primitives (in the .glb's primitive order, with
-    "joints" as indices into the skeleton, "weights" normalised, "mesh_index" of each)."""
+def read_agent(glb_path, keep=lambda name: "thirdperson" in name):
+    """The agent's skeleton and its primitives whose mesh `keep` accepts (default: third-person),
+    in the .glb's primitive order, with "joints" as indices into the skeleton, "weights"
+    normalised, "order" among the model's primitives (its draw calls)."""
     doc, binary = meshes.read_glb(glb_path)
     nodes = doc["nodes"]
     parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
-    keep = {n["mesh"]: n for n in nodes if "mesh" in n and "thirdperson" in n.get("name", "")}
+    keep = {n["mesh"]: n for n in nodes if "mesh" in n and "skin" in n and keep(n.get("name", "").rsplit(".", 1)[-1])}
     bones, inverse_bind = [], {}
     index_of = {}
 

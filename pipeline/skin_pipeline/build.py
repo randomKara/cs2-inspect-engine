@@ -20,7 +20,7 @@ import os
 import shutil
 import time
 
-from . import agents, materials, meshes, stickers, vrf, weapons
+from . import agents, inspects, materials, meshes, stickers, vrf, weapons
 from .catalog import Catalog
 from .paints import PaintReader
 from .textures import TextureStore
@@ -221,32 +221,59 @@ class Build:
         out = {}
         for name in names:
             w = catalog.weapons[name]
+            glb = weapons.glb_path(plain, w.model)
             try:
-                skeleton, prims = agents.read_agent(weapons.glb_path(plain, w.model))
                 calls, _ = weapons.model_info(self.vpk, w.model)
-                for p in prims:
-                    p["material"] = calls[p["order"]][1]
-                self.load_materials([p["material"] for p in prims], strict=False)
-                parts = []
-                for p in prims:
-                    material = self.materials[p["material"]]
-                    p.update(role="plain")
-                    parts.append({"material": p["material"], "role": "plain", "shader": material.shader.removesuffix(".vfx"),
-                                  "target": weapons._render_values(material), "attributes": dict(material.attributes)})
-                tmp = os.path.join(self.work, "mesh.tmp.glb")
-                meshes.write_glb(tmp, prims)
-                digest = hashlib.sha1(open(tmp, "rb").read()).hexdigest()[:16]
-                mesh = f"meshes/{digest}.glb"
-                shutil.move(tmp, os.path.join(self.out, mesh))
+                skeleton, third = agents.read_agent(glb)
+                fp_skeleton, first = agents.read_agent(glb, keep=lambda n: n.startswith("firstperson"))
+                models = {"hd": self.skinned_model(third, calls)}
+                if first:  # the arms seen in first person (inspect animations)
+                    models["firstperson"] = {**self.skinned_model(first, calls), "skeleton": fp_skeleton}
             except (ValueError, KeyError, FileNotFoundError, IndexError) as e:
                 self.log(f"  agent {name} skipped: {e!r}")
                 continue
             out[name] = {"name": name, "defindex": w.defindex, "displayName": w.display_name, "model": w.model, "kind": "agent",
                          "paintData": {"uvScale": 1, "weaponLength": 36}, "camera": {"angles": None, "offset": None},
                          "view": {"front": [0, 0, 1], "up": [0, 1, 0]}, "skeleton": skeleton,
-                         "team": "ct" if "/ctm_" in w.model else "t",
-                         "models": {"hd": {"mesh": mesh, "parts": parts}}}
+                         "team": "ct" if "/ctm_" in w.model else "t", "models": models}
         return out
+
+    def skinned_model(self, prims, calls):
+        """A skinned mesh (agents.read_agent primitives) and its parts' materials."""
+        for p in prims:
+            p["material"] = calls[p["order"]][1]
+        self.load_materials([p["material"] for p in prims], strict=False)
+        parts = []
+        for p in prims:
+            material = self.materials[p["material"]]
+            p.update(role="plain")
+            parts.append({"material": p["material"], "role": "plain", "shader": material.shader.removesuffix(".vfx"),
+                          "target": weapons._render_values(material), "attributes": dict(material.attributes)})
+        tmp = os.path.join(self.work, "mesh.tmp.glb")
+        meshes.write_glb(tmp, prims)
+        digest = hashlib.sha1(open(tmp, "rb").read()).hexdigest()[:16]
+        mesh = f"meshes/{digest}.glb"
+        shutil.move(tmp, os.path.join(self.out, mesh))
+        return {"mesh": mesh, "parts": parts}
+
+    def build_icons(self, catalog):
+        """index.json "icons": {defindex: [display name, image url]} of the items drawn as their
+        inventory image (catalog.icon_items)."""
+        images = set(vrf.list_files(self.vpk, "panorama/images/econ/", ["vtex_c"]))
+        drawn = {w.defindex for w in catalog.weapons.values()} | {1209, 4609, 1348, 1349, 1314, 1355}
+        icons = catalog.icon_items(drawn, lambda t: t + "_c" in images)
+        refs = {t for _, t in icons.values()}
+        self.log(f"{len(icons)} items drawn as their inventory image")
+        self.textures.convert(refs, log=self.log)
+        path = os.path.join(self.out, "index.json")
+        index = json.load(open(path))
+        index["icons"] = {}
+        for d, (name, texture) in sorted(icons.items()):
+            entry = self.textures.entry(texture)
+            if entry:
+                index["icons"][str(d)] = [name, entry["files"]["full"], entry["width"], entry["height"]]
+        with open(path, "w") as f:
+            json.dump(index, f, separators=(",", ":"))
 
     def build_stickers(self, catalog, ids):
         """Sticker kits (all when ids is "all"): their materials, then their textures."""
@@ -262,7 +289,7 @@ class Build:
         stickers.write_tints(self.out, catalog.graffiti_tints)
         return data
 
-    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False, agent_names=None):
+    def run(self, weapon_names=None, paint_names=None, sticker_ids=None, only_stickers=False, agent_names=None, inspect_clips=False):
         start = time.time()
         if only_stickers:
             self.extract_text()
@@ -287,6 +314,8 @@ class Build:
         weapon_data = self.build_weapons(catalog, [n for n in weapon_names if catalog.weapons[n].kind != "agent"])
         agent_names = [n for n in (agent_names or []) if n in catalog.weapons and catalog.weapons[n].kind == "agent"]
         weapon_data.update(self.build_agents(catalog, agent_names))
+        if inspect_clips:
+            inspects.build(self.vpk, self.work, self.out, sorted(n for n, w in catalog.weapons.items() if w.kind == "weapon"), log=self.log)
         self.log(f"{len(weapon_data)} weapons")
 
         refs = self.texture_refs(paints, set()) | self.texture_refs(weapon_data, set())
@@ -302,6 +331,7 @@ class Build:
                 with open(os.path.join(self.out, folder, f"{name}.json"), "w") as f:
                     json.dump(data, f, separators=(",", ":"))
         self.write_index(catalog, paints, weapon_data)
+        self.build_icons(catalog)
         if sticker_ids:
             self.build_stickers(catalog, sticker_ids)
         self.log(f"done in {time.time() - start:.0f}s")
@@ -312,7 +342,7 @@ class Build:
         index = {"version": FORMAT_VERSION, "weapons": {}, "paints": {}}
         if os.path.exists(path):
             with open(path) as f:
-                index.update({k: v for k, v in json.load(f).items() if k in ("weapons", "paints")})
+                index.update({k: v for k, v in json.load(f).items() if k in ("weapons", "paints", "icons")})
         for name, w in weapon_data.items():
             index["weapons"][name] = {"defindex": w["defindex"], "displayName": w["displayName"],
                                       "kind": w.get("kind", "weapon"), "variants": sorted(w["models"]),

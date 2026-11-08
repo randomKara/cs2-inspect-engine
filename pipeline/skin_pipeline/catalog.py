@@ -214,6 +214,21 @@ class Catalog:
                                    model=model, uv_scale=1.0, weapon_length=36.0, kind="musickit", music_index=int(index))
         return out
 
+    def icon_items(self, drawn, image_exists):
+        """Items the engine has no model for (keys, passes, capsules, souvenir packages, tools...):
+        {defindex: (display name, inventory image texture)}. The game shows most of them as their
+        inventory image too. `drawn`: defindexes already drawn otherwise."""
+        out = {}
+        for defindex, entry in self.game["items"].items():
+            if not defindex.isdigit() or int(defindex) in drawn:
+                continue
+            item = self._resolved(entry)
+            image = item.get("image_inventory")
+            texture = f"panorama/images/econ/{image}_png.vtex" if image else None
+            if texture and image_exists(texture):
+                out[int(defindex)] = (self.text(item.get("item_name", entry.get("name", defindex))), texture)
+        return out
+
     def _read_paint_kits(self):
         rarity = self.game.get("paint_kits_rarity", {})
         kits = {}

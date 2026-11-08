@@ -47,6 +47,9 @@
   <label>Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
   <label class="wide">Float <span class="wear"><input id="wearRange" type="range" min="0" max="1" step="0.001"><input id="wear" type="number" min="0" max="1" step="0.001"></span></label>
   <label class="wide">Inspect link <input id="inspect" placeholder="Paste a steam://rungame/730/… link"></label>
+  <label>View <select id="view"><option value="item">Item</option><option value="equipped">Held by an agent</option>
+    <option value="fp">First-person inspect</option></select></label>
+  <label class="wide">Agent <select id="agent"></select></label>
   <label>Background <select id="bg"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
     <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
   <label>Image <a id="shot" href="#" target="_blank" rel="noopener" style="line-height:32px">Open render</a></label>
@@ -60,7 +63,7 @@ const viewer = $("viewer"), status = $("status");
 const index = await (await fetch("../assets/index.json")).json();
 
 // Item names as typed in the box: the display name, made unique when two items share it.
-const KIND = { weapon: "", gloves: "Gloves", charm: "Charm" };
+const KIND = { weapon: "", gloves: "Gloves", charm: "Charm", case: "Case", collectible: "Collectible", musickit: "Music kit", agent: "Agent" };
 const items = Object.entries(index.weapons).map(([key, w]) => ({ key, ...w, kind: w.kind ?? "weapon" }));
 const seen = new Map();
 for (const it of items) seen.set(it.displayName, (seen.get(it.displayName) ?? 0) + 1);
@@ -74,7 +77,10 @@ const paintsFor = key => Object.entries(index.paints)
   .filter(([, p]) => p.weapons.includes(key))
   .sort(([, a], [, b]) => a.displayName.localeCompare(b.displayName));
 
-const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null };
+const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null, view: "item", agent: null };
+const agents = items.filter(it => it.kind === "agent");
+$("agent").innerHTML = agents.map(it => `<option value="${it.key}">${it.displayName}</option>`).join("");
+state.agent = agents[0]?.key ?? null;
 
 // the game's scenes (its menu backgrounds), when the assets have them
 try {
@@ -119,6 +125,13 @@ function apply() {
   for (const k of ["stickers", "keychains"]) {
     if (state[k].length) viewer.setAttribute(k, JSON.stringify(state[k])); else viewer.removeAttribute(k);
   }
+  // the view: the item, an agent holding it, or the first-person inspect animation (guns and knives)
+  const holdable = it?.kind === "weapon";
+  $("view").disabled = !holdable;
+  const view = holdable ? state.view : "item";
+  $("agent").disabled = view !== "equipped" && view !== "fp";
+  if (view === "equipped" && state.agent) viewer.setAttribute("agent", state.agent); else viewer.removeAttribute("agent");
+  if (view === "fp") { viewer.setAttribute("anim", "1"); if (state.agent) viewer.setAttribute("agent", state.agent); } else viewer.removeAttribute("anim");
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
   const q = new URLSearchParams({ weapon: state.weapon, ...(state.paint ? { paint: state.paint } : {}), seed: state.seed, ...(it?.kind === "charm" ? {} : { wear: state.wear }) });
   history.replaceState(null, "", "?" + (state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q));
@@ -160,6 +173,8 @@ $("item").addEventListener("change", () => {
 });
 $("paint").addEventListener("change", () => { state.paint = $("paint").value || null; leaveLink(); apply(); });
 $("bg").addEventListener("change", apply);
+$("view").addEventListener("change", () => { state.view = $("view").value; apply(); });
+$("agent").addEventListener("change", () => { state.agent = $("agent").value; apply(); });
 $("seed").addEventListener("change", () => {
   state.seed = Math.max(0, Math.min(Number($("seed").max), Math.round(Number($("seed").value) || 0)));
   apply();

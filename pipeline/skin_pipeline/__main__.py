@@ -26,6 +26,7 @@ def main():
     b.add_argument("--stickers", help='sticker kit ids, comma-separated, or "all"')
     b.add_argument("--only-stickers", action="store_true", help="build the stickers only")
     b.add_argument("--agents", help='agent item names (item_<defindex>), comma-separated, or "all"')
+    b.add_argument("--inspects", action="store_true", help="the first-person inspect animations")
 
     s = sub.add_parser("shaders", help="convert dumped composite shaders to WebGL2")
     s.add_argument("--name", default="csgo_customweapon", help="shader name (assets/shaders/<name>/)")
@@ -44,7 +45,8 @@ def main():
     if args.command == "build":
         ids = "all" if args.stickers == "all" else [int(x) for x in split(args.stickers) or []]
         Build(args.game, args.work, args.out, max_texture=args.max_texture).run(
-            split(args.weapons), split(args.paints), sticker_ids=ids, only_stickers=args.only_stickers, agent_names=split(args.agents))
+            split(args.weapons), split(args.paints), sticker_ids=ids, only_stickers=args.only_stickers, agent_names=split(args.agents),
+            inspect_clips=args.inspects)
     elif args.command == "environments":
         environments.build(f"{args.game}/game/csgo", args.work, args.out)
     else:
