@@ -643,11 +643,10 @@ export class SkinEngine {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, fp.skeleton.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      // arms and gloves (shared materials under /arms/); the sleeves are left out: their upper-arm
-      // bones are placed differently by the viewmodel skeleton (open, docs/rendering.md)
       const gloves = weaponData.kind === "gloves";  // inspecting gloves: the agent's own are replaced
-      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true }))
-        .filter(p => p.info.material.includes("/arms/") && !(gloves && p.info.material.includes("/glove_")));
+      // sleeves included: drawn with back faces culled, as the game does (the camera sits inside their tube)
+      arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true, cull: true }))
+        .filter(p => !(gloves && p.info.material.includes("/glove_")));
     }
     for (const p of weaponParts) p.held = true;
     // the weapon's own bones, moved by the clip (bolt, magazine, a butterfly knife's handles), or

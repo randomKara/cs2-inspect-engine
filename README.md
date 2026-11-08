@@ -87,12 +87,12 @@ StatTrak: the counter module on every weapon and knife, with the count from the 
 Any inspect link: weapons with their stickers (up to five, placed as the game does, foil, holo,
 glitter, wear) and the charm hanging on them (sticker slabs included), gloves, charms, agents,
 cases, coins, pins, trophies, music kits, and stickers, patches and graffiti on their own.
-Agents hold the weapon in the game's menu poses (the "equipped" view), and every gun and knife
-has its first-person inspect animation.
+Agents hold the weapon in the game's menu poses (the "equipped" view), and every gun, knife and
+pair of gloves has its first-person inspect animation, moving parts included.
 
-Not yet: patches on agents, name tags drawn on the model (the game shows them as text only),
-the weapons' moving parts during inspects, knives held in first person, and the exact in-game
-lighting (see [docs/rendering.md](docs/rendering.md#lighting)).
+Agents wear their patches. Name tags are shown as the game shows them (text). Not yet: gloves
+worn by an agent in the equipped view, the Dual Berettas held, and the exact in-game lighting
+(see [docs/rendering.md](docs/rendering.md#lighting)).
 
 ## Legal
 

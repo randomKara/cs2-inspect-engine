@@ -24,7 +24,7 @@ _LOOKAT = re.compile(r"/lookat0\d_[a-z0-9_]+\.vnmclip_c$|/arms/inspects/pedestal
 
 # weapon name (without weapon_) -> viewmodel folder, where the names differ
 FOLDERS = {
-    "ak47": "rifle_ak", "m4a1": "rifle_m4a4", "glock": "pistol_glock18", "hkp2000": "pistol_hkp2000",
+    "ak47": "rifle_ak", "m4a1": "rifle_m4a4", "m4a1_silencer": "rifle_m4a4", "glock": "pistol_glock18", "hkp2000": "pistol_hkp2000",
     "usp_silencer": "pistol_hkp2000", "fiveseven": "pistol_fiveseven", "cz75a": "pistol_cz75a", "taser": "pistol_taser",
     "bayonet": "knife_bayonet", "knife_m9_bayonet": "knife_m9", "knife_gypsy_jackknife": "knife_navaja",
     "knife_widowmaker": "knife_talon", "knife_survival_bowie": "knife_bowie", "knife_ursus": "knife_ursus",
@@ -53,7 +53,9 @@ def folder_of(weapon_name, folders, kind="weapon"):
         return hits[0]
     if base.startswith("knife"):
         return "_default_knife"
-    return None
+    pistols = {"glock", "hkp2000", "usp_silencer", "p250", "fiveseven", "tec9", "cz75a", "deagle", "revolver", "elite", "taser"}
+    default = "_default_pistol" if base in pistols else "_default_rifle"  # the class's own clip
+    return default if default in folders else None
 
 
 def read_clip(glb_path):

@@ -998,6 +998,7 @@ export class WeaponRenderer {
         gl.uniform3fv(uniforms.uStickerTint.location, ps.tint);
         gl.uniform1iv(uniforms.uStickerFlags.location, ps.flags);
       }
+      if (part.cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
       gl.bindVertexArray(part.primitive.vao);
       gl.drawElements(gl.TRIANGLES, part.primitive.count, part.primitive.indexType, 0);
     };
