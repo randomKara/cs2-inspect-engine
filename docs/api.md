@@ -28,6 +28,7 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones). Agents and first-person arms are always full resolution |
 | `agent` | `item_<defindex>` of an agent: the "equipped" view (the agent holding the item) |
 | `anim` | the first-person inspect: `1` (the weapon's first clip) or a clip name (`inspectClips()`); played once when shown, then held at its last frame |
+| `gloves` | gloves worn instead of the agent's own (equipped view and first person, not on a gloves item): `sporty_gloves,<paint>,<seed>,<wear>`, JSON `{ "weapon", "paint", "seed", "wear" }`, or an inspect link of gloves |
 
 Changing `seed` or `wear` re-paints without loading anything. Attributes set together
 (in the same task) are applied together.
@@ -124,6 +125,7 @@ GET /v1/health
 | `stattrak` | | a kill count: shows the StatTrak module with that counter |
 | `agent` | | `item_<defindex>`: the "equipped" view, that agent holding the weapon (its buy menu pose) |
 | `pose` | | a pose of `assets/poses/index.json` (the game's menu animations), for `agent` or an agent item |
+| `gloves` | | `<gloves>,<paint>,<seed>,<wear>` (e.g. `sporty_gloves,sporty_blue_pink,12,0.1`): worn on the arms with `agent` or `anim` |
 | `anim`, `frame` | | the first-person inspect animation: `1` (the weapon's first clip) or a clip of `assets/inspects/index.json`, at a frame (30 per second; default 60) |
 | `width`, `height` | 1280, 720 | at most `MAX_PIXELS` (3840×2160) |
 | `format` | `webp` | `webp`, `png` or `jpeg` |
@@ -143,6 +145,37 @@ open CORS, so a page anywhere can embed the viewer from it, and `/preview/` (the
 redirects there): a one-page demo with an item box (weapons, knives, gloves, charms), finish,
 pattern, float, an inspect-link field and a link to the same view rendered by `/v1/shot`. Its
 state is in the URL (`/preview/?weapon=…&paint=…&seed=…&wear=…`), so a view can be shared.
+
+### The preview in an iframe
+
+`/preview/` can be embedded (`<iframe src="https://…/preview/?…">`) and driven by its URL and by
+`postMessage`. URL parameters: `weapon`, `paint`, `seed`, `wear` or `inspect` (a link), `view`
+(`item`, `equipped`, `fp`), `agent`, `clip`, `gloves` (as for `/v1/shot`), `bg` (a background
+of the web component) and `ui=none` (the 3D view alone: no search bar, form or icons).
+
+Messages to the iframe (`iframe.contentWindow.postMessage(message, "*")`):
+
+| Message | |
+|---|---|
+| `{ type: "skin-engine:set", ... }` | any of `weapon`, `paint`, `seed`, `wear`, `inspect`, `view`, `agent`, `clip`, `gloves` (as in the URL, an object, or `null` for the agent's own), `background`, `ui` (`none` or `full`) |
+| `{ type: "skin-engine:play" }` | plays the first-person inspect from its start (switches to it if needed) |
+| `{ type: "skin-engine:pause", paused }` | pauses (`true`), resumes (`false`) or toggles (omitted) |
+| `{ type: "skin-engine:get" }` | answered by a `skin-engine:state` message |
+
+Messages from the iframe to its parent page: `skin-engine:ready` (once), `skin-engine:state`
+(after every change: `weapon`, `paint`, `seed`, `wear`, `inspect`, `view`, `agent`, `clip`,
+`gloves`, `background`, `ui`, `name`, `url`), `skin-engine:load` (an item is on screen, with
+`ms`), `skin-engine:error` (`message`) and `skin-engine:inspect-end`.
+
+```js
+const frame = document.querySelector("iframe");
+addEventListener("message", e => { if (e.data?.type === "skin-engine:load") console.log(e.data.name); });
+frame.contentWindow.postMessage({ type: "skin-engine:set", weapon: "weapon_ak47", paint: "aq_oiled", view: "fp",
+  agent: "item_5105", gloves: "sporty_gloves,sporty_blue_pink,0,0.1" }, "*");
+```
+
+In the page itself, gloves are worn from the Gloves box under the view, or with the hand
+button in the corner of any glove finish in the item menu.
 
 The service is built for a shared GPU: each page is replaced after `RENDERS_PER_PAGE` (50)
 renders to free its GPU memory, a render made on a lost WebGL context (or blank) is retried

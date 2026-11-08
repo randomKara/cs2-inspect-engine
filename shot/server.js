@@ -145,6 +145,13 @@ function shotParams(query) {
   const anim = query.get("anim");
   if (anim && !/^(1|[a-z0-9_]+)$/.test(anim)) throw new RangeError("bad anim");
   if (anim) { params.anim = anim === "1" ? true : anim; params.frame = Math.round(num("frame", 60, 0, 10000)); }
+  // gloves worn on the arms (equipped view, first person): weapon,paint,seed,wear
+  const gloves = query.get("gloves");
+  if (gloves) {
+    const m = /^([a-z0-9_]+),([A-Za-z0-9_-]*),(\d{1,4}),([0-9.]{1,12})$/.exec(gloves);
+    if (!m) throw new RangeError("gloves must be weapon,paint,seed,wear");
+    params.gloves = { weapon: m[1], paint: m[2] || null, seed: Number(m[3]), wear: Math.min(1, Number(m[4]) || 0) };
+  }
   if (query.get("inspect")) return { ...params, inspect: query.get("inspect") };
   const weapon = query.get("weapon");
   if (!weapon || !/^[a-z0-9_]+$/.test(weapon)) throw new RangeError("weapon (e.g. weapon_ak47) or inspect is required");

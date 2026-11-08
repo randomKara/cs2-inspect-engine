@@ -204,7 +204,14 @@ knife's handles and blade) are skinned from the clip. The camera is the game's d
 camera: `viewmodel_fov` 60 (horizontal at 4:3) and `viewmodel_offset_x/y/z` 1, 1, -1 inches
 (right, forward, up), read in the game's console. Knives
 use a "held" variant (as modelled, not posed for the inspect view). Gloves play the game's
-glove inspect (`pedestal_gloves_anim`), worn on the arms in place of the agent's own. Weapons
+glove inspect (`pedestal_gloves_anim`), worn on the arms in place of the agent's own. Gloves,
+inspected or worn (`gloves`), bring their own forearm (the viewmodel mesh's `bare_arms` part) and
+the agent keeps its sleeves only, as the game's body groups `firstperson_hide_default_gloves` /
+`thirdperson_hide_default_gloves` do (drawing the agent's bare hands under them showed skin and
+nails through the fingers). The gloves' inspect is seen through the game's `cam_gloves`
+(maps/warehouse_vanity: vertical FOV 40 at an aspect of 1.064, i.e. 24.5° vertical at 16:9),
+placed by fitting its position on frames of the game (Driver Gloves and Sport Gloves inspected in
+CS2 through an inspect link, 2026-11-08: fingertips within ~8 px at 1280×720). Weapons
 without a clip of their own take their class's (M4A1-S: the M4A4's, USP-S: the P2000's).
 Verified 2026-11-08 against the game (de_dust2 with bots, the AK-47 and P2000 inspects filmed on
 the rig): an overlay of the game's frame and ours at the same time of the clip matches to a few

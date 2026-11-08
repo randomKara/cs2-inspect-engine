@@ -315,6 +315,7 @@ function mulColumns(a, b) {
 }
 
 const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** Inverse of a rigid column-major 4x4 (rotation and translation). */
 function invertRigid(m) {
@@ -386,7 +387,14 @@ const CLASS_POSES = [[/^(mp7|mp9|mp5sd|p90|bizon|ump45|mac10)$/, "mp7"], [/^(nov
   [/./, "ak"]];
 
 const MAX_ZOOM = 12;
-const VIEWMODEL_OFFSET = [1, 1, -1];  // the game's viewmodel_offset_x, _y, _z (right, forward, up; inches)
+const VIEWMODEL_OFFSET = [1, 1, -1];
+const SHARED_ARMS = /^characters\/models\/shared\/arms\//;  // an agent's default gloves and bare arms
+// the gloves' inspect: the game shows it through the "cam_gloves" camera of its inspect scenes
+// (maps/warehouse_vanity: vertical FOV 40 at an aspect of 1.064, i.e. 24.5 degrees vertical on a
+// 16:9 screen); its place relative to the arms was fitted on the game's frames (2026-11-08,
+// Driver Gloves inspected in CS2, fingertips and thumbs within ~8 px at 1280x720). Viewmodel
+// frame (glTF axes), inches.
+const GLOVES_CAMERA = { fov: 24.5, position: [2.82, -3.23, -6.93], look: [0.0622, 0.1487, 0.9869], up: [0.1677, 0.9732, -0.1572] };
 
 export class SkinEngine {
   /**
@@ -501,8 +509,9 @@ export class SkinEngine {
   /**
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
+   * gloves: { weapon, paint, seed, wear } worn instead of the agent's own (equipped view, first person)
    */
-  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex, patches }) {
+  async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex, patches, gloves }) {
     // a new weapon or finish is shown first with its lighter textures, then upgraded (both
     // swapped in whole): it appears as soon as possible
     if (this.progressive && this.item && (this.item.weapon !== weapon || this.item.paint !== paint)) this.quality = "low";
@@ -531,17 +540,19 @@ export class SkinEngine {
         pose: pose ?? (weaponData.team === "ct" ? "ct_main_menu_pistol01_idle" : "t_main_menu_pistol_idle") });
     }
     let anim = null;
+    // worn gloves: only on arms (not when the item is gloves itself)
+    const worn = gloves?.weapon && weaponData.kind !== "gloves" && (inspect || agent) ? await this.wornGloves(gloves) : null;
     if (inspect) {
-      anim = await this.inspectAnimation(weapon, weaponData, parts, inspect, agent);
+      anim = await this.inspectAnimation(weapon, weaponData, parts, inspect, agent, worn);
       if (anim) parts.push(...anim.arms);
     } else if (agent) {
-      parts.push(...await this.equip(weapon, weaponData, parts, agent, pose));
+      parts.push(...await this.equip(weapon, weaponData, parts, agent, pose, worn));
     }
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null)
       || (this.item.agent ?? null) !== (anim ? null : agent ?? null) || Boolean(this.item.anim) !== Boolean(anim);  // a new view: framed anew
     const item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
       stickers: stickerList(stickers), keychains: keychains ?? [], agent: anim ? null : agent ?? null, pose: pose ?? null, anim,
-      armsAgent: anim ? agent ?? null : null,
+      armsAgent: anim ? agent ?? null : null, worn: worn ? worn.spec : null,
       patches: stickerList(patches).slice(0, 3), bank: (this.item?.bank ?? 0) ^ 1,
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
     // painted aside: the item on screen stays (and keeps moving) until this one is complete
@@ -633,7 +644,8 @@ export class SkinEngine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, skeleton.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, data);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    return { texture, world: Object.fromEntries(skeleton.bones.map((n, i) => [n, world[i]])) };
+    return { texture, world: Object.fromEntries(skeleton.bones.map((n, i) => [n, world[i]])),
+      skin: Object.fromEntries(skeleton.bones.map((n, i) => [n, data.subarray(i * 16, i * 16 + 16)])) };
   }
 
   /**
@@ -671,7 +683,7 @@ export class SkinEngine {
    * for this weapon) and the weapon placed so that its "weapon" bone lies on the agent's "wpn"
    * bone, as the game merges them. Returns the agent's parts; the weapon's get their place.
    */
-  async equip(weapon, weaponData, weaponParts, agentName, poseName) {
+  async equip(weapon, weaponData, weaponParts, agentName, poseName, worn = null) {
     const agentData = await this.fetchJson(`weapons/${agentName}.json`);
     const pose = poseName ?? await this.poseFor(weapon, agentData.team ?? "t");
     const bones = await this.agentBones(agentData, pose);
@@ -683,7 +695,47 @@ export class SkinEngine {
     }
     const model = agentData.models.hd;
     const primitives = await this.mesh(model.mesh);
-    return model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: bones.texture, agent: true }));
+    const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: bones.texture, agent: true }));
+    if (!worn) return parts;
+    // worn gloves: in place of the agent's own, skinned to its bones by name
+    this.poseGloves(worn, bones.world, bones.skin);
+    // as "thirdperson_hide_default_gloves": the agent's default gloves and the hands under them go
+    return [...parts.filter(p => !SHARED_ARMS.test(p.info.material)), ...worn.parts.map(p => ({ ...p, agent: true }))];
+  }
+
+  /**
+   * Gloves worn on an agent's arms ({ weapon, paint, seed, wear }): their parts, painted with their
+   * own finish (part.paint), skinned by bone name to the arms (poseGloves). Null for unknown gloves.
+   */
+  async wornGloves(spec) {
+    const [data, paintData] = await Promise.all([
+      this.fetchJson(`weapons/${spec.weapon}.json`).catch(() => null),
+      spec.paint ? this.fetchJson(`paints/${spec.paint}.json`).catch(() => null) : null,
+    ]);
+    if (data?.kind !== "gloves" || !data.skin) return null;
+    const model = data.models.held ?? data.models.hd;
+    const primitives = await this.mesh(model.mesh);
+    const gl = this.gl;
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, data.skin.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const paint = { paintData, seed: Number(spec.seed) || 0, wear: Number(spec.wear) || 0 };
+    const identity = new Float32Array(IDENTITY);
+    const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture,
+      model: identity, paint, worn: true }));
+    return { spec: { weapon: spec.weapon, paint: spec.paint ?? null, seed: paint.seed, wear: paint.wear }, skin: data.skin, texture, parts,
+      out: new Float32Array(data.skin.bones.length * 16) };
+  }
+
+  /** Skins worn gloves to arms: world matrices by bone name, else a skinning matrix by name (fallback). */
+  poseGloves(worn, world, fallback = {}) {
+    const sk = worn.skin;
+    sk.bones.forEach((b, i) => worn.out.set(world[b] ? mulColumns(world[b], rowsToColumns(sk.inverseBind[i])) : fallback[b] ?? IDENTITY, i * 16));
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, worn.texture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, worn.out);
   }
 
   /**
@@ -691,7 +743,7 @@ export class SkinEngine {
    * weapon's viewmodel): the clip, an agent's first-person arms skinned to it, the weapon on its
    * "wpn" bone. clip: a clip name, or true for the weapon's first one. Null when the weapon has none.
    */
-  async inspectAnimation(weapon, weaponData, weaponParts, clip, agentName) {
+  async inspectAnimation(weapon, weaponData, weaponParts, clip, agentName, worn = null) {
     const index = await this.fetchJson("inspects/index.json").catch(() => null);
     // a clip of another weapon (the page kept it while the weapon changed): this one's first
     const name = typeof clip === "string" && index?.weapons?.[weapon]?.includes(clip) ? clip : (await this.inspectClips(weapon))[0]?.name;
@@ -713,10 +765,14 @@ export class SkinEngine {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, fp.skeleton.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      const gloves = weaponData.kind === "gloves";  // inspecting gloves: the agent's own are replaced
+      // inspecting gloves, or wearing other ones: the agent's own are replaced
+      const gloves = weaponData.kind === "gloves" || Boolean(worn);
       // sleeves included: drawn with back faces culled, as the game does (the camera sits inside their tube)
       arms = fp.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {}, bones: texture, arms: true, cull: /sleeve/.test(part.material) }))
-        .filter(p => !(gloves && p.info.material.includes("/glove_")));
+        // the game's body group "firstperson_hide_default_gloves": the agent's arms and hands go, its
+        // sleeves stay (the gloves bring their own forearm)
+        .filter(p => !(gloves && SHARED_ARMS.test(p.info.material)));
+      if (worn) arms.push(...worn.parts.map(p => ({ ...p, arms: true })));
     }
     for (const p of weaponParts) p.held = true;
     // the weapon's own bones, moved by the clip (bolt, magazine, a butterfly knife's handles), or
@@ -735,6 +791,9 @@ export class SkinEngine {
     const anim = { header, data, own: own ? invertRigid(rowsToColumns(own)) : null, weaponParts: [...weaponParts], arms,
       weaponSkin: weaponBones ? weaponData.skin : null, weaponBones,
       gloves: weaponData.kind === "gloves", skeleton: fp?.skeleton ?? null,
+      // gloves on the arms (the item itself, or worn ones): skinned to the arms' bones by name
+      worn: weaponData.kind === "gloves" && weaponBones ? { skin: weaponData.skin, texture: weaponBones, out: new Float32Array(weaponData.skin.bones.length * 16) }
+        : fp ? worn : null,
       bonesTexture: arms[0]?.bones ?? null, frame: -1 };
     this.poseInspect(anim, 0);
     return anim;
@@ -771,17 +830,8 @@ export class SkinEngine {
       }
     }
     const armSkin = {};  // the arms' skinning matrices by bone name (filled below)
-    if (anim.gloves && anim.weaponSkin) {  // worn gloves: skinned to the arms' bones by name
-      const sk = anim.weaponSkin;
-      const out = new Float32Array(sk.bones.length * 16);
-      anim.glovesPending = () => {
-        sk.bones.forEach((b, i) => out.set(byName[b] ? mulColumns(byName[b], rowsToColumns(sk.inverseBind[i]))
-          : armSkin[b] ?? trsColumns([0, 0, 0, 0, 0, 0, 1]), i * 16));
-        const gl = this.gl;
-        gl.bindTexture(gl.TEXTURE_2D, anim.weaponBones);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
-      };
-      const identity = new Float32Array(trsColumns([0, 0, 0, 0, 0, 0, 1]));
+    if (anim.gloves && anim.weaponSkin) {
+      const identity = new Float32Array(IDENTITY);
       for (const p of anim.weaponParts) p.model = identity;
     }
     const wpn = anim.gloves ? null : byName.wpn;
@@ -829,7 +879,7 @@ export class SkinEngine {
       gl.bindTexture(gl.TEXTURE_2D, anim.bonesTexture);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
     }
-    anim.glovesPending?.();
+    if (anim.worn) this.poseGloves(anim.worn, byName, armSkin);  // after the arms: falls back on their matrices
   }
 
   /**
@@ -1008,8 +1058,7 @@ export class SkinEngine {
     // Only the latest call may write: an older one (e.g. a seed change while textures load) stops at its next step.
     const token = item.prepareToken = (item.prepareToken ?? 0) + 1;
     const current = () => token === item.prepareToken && (item === this.item || item === this.loading);
-    const { paintData, parts, seed, wear } = item;
-    const style = paintData?.style ?? 0;
+    const { parts } = item;
     // Every part's new look is applied at once, when all of them are ready: the item on screen
     // never shows half painted (nor a hand holding nothing while the weapon loads).
     const staged = [];
@@ -1017,6 +1066,9 @@ export class SkinEngine {
       const next = {};
       staged.push([part, next]);
       const target = part.info.target;
+      // a part may carry its own finish (worn gloves), else the item's
+      const { paintData, seed, wear } = part.paint ?? item;
+      const style = paintData?.style ?? 0;
       if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
         // agents (their bodies, the first-person arms) are always shown at full resolution
         const tex = (ref, srgb) => this.texture(ref, srgb, part.agent || part.arms);
@@ -1270,11 +1322,13 @@ export class SkinEngine {
       // the game's defaults (viewmodel_fov 60, viewmodel_offset_x/y/z 1, 1, -1, read in the game
       // 2026-11-08): the FOV is horizontal at 4:3; the offsets move the viewmodel right, forward
       // and down by inches, i.e. the eye the other way (glTF: x left, y up, z forward)
-      const fov = 2 * Math.atan(Math.tan((60 * Math.PI) / 360) * 0.75);
-      const position = [VIEWMODEL_OFFSET[0] * INCH, -VIEWMODEL_OFFSET[2] * INCH, -VIEWMODEL_OFFSET[1] * INCH];
-      const forward = [0, 0, -1], up = [0, 1, 0], right = vec3.normalize(vec3.cross(up, forward));
+      const gloves = this.item.anim.gloves ? GLOVES_CAMERA : null;
+      const fov = gloves ? (gloves.fov * Math.PI) / 180 : 2 * Math.atan(Math.tan((60 * Math.PI) / 360) * 0.75);
+      const position = gloves ? gloves.position.map(v => v * INCH) : [VIEWMODEL_OFFSET[0] * INCH, -VIEWMODEL_OFFSET[2] * INCH, -VIEWMODEL_OFFSET[1] * INCH];
+      const look = gloves ? gloves.look : [0, 0, 1];
+      const up = gloves?.up ?? [0, 1, 0], forward = vec3.scale(look, -1), right = vec3.normalize(vec3.cross(up, forward));
       const tanUp = Math.tan(fov / 2);
-      return { viewProjection: multiply(perspective(fov, aspect, 0.01, 10), lookAt(position, vec3.add(position, [0, 0, 1]), up)), position,
+      return { viewProjection: multiply(perspective(fov, aspect, 0.01, 10), lookAt(position, vec3.add(position, look), up)), position,
         basis: [right, up, forward], tanHalfFov: [tanUp * aspect, tanUp], crop: { x: 0, y: 0, zoom: 1 } };
     }
     const { distance, target } = this.orbit;

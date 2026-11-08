@@ -189,11 +189,14 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
     skin = None
     held_gloves = []
     if weapon.kind == "gloves":
-        # worn (first-person inspects): the viewmodel gloves as modelled, skinned to the arms' bones
+        # worn (first-person inspects): the viewmodel gloves as modelled, skinned to the arms' bones,
+        # with their own forearm (bare_arms material): the game then hides the agent's arms and hands
+        # (body group "firstperson_hide_default_gloves": its sleeves only)
         names, inverse_bind, per_prim = meshes.skin_arrays(glb_path)
         if len(per_prim) == len(prims):
             for p, sp, call in zip(prims, per_prim, calls):
-                if sp is not None and p["mesh"] == "viewmodel" and materials[call[1]].attributes.get("composite_target") == "true":
+                worn = materials[call[1]].attributes.get("composite_target") == "true" or "/bare_arms/" in call[1]
+                if sp is not None and p["mesh"] == "viewmodel" and worn:
                     held_gloves.append(({**p, **{k: p[k].copy() for k in VERTEX_ARRAYS}, "joints": sp[0], "weights": sp[1],
                                          "held": True}, call))
             skin = {"bones": names, "inverseBind": inverse_bind} if held_gloves else None

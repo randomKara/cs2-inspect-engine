@@ -39,12 +39,13 @@
     canvas.height = params.height;
     engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", progressive: false, preserveDrawingBuffer: true });
     const item = params.inspect
-      ? { ...itemFromInspect(decodeInspectLink(params.inspect), await engine.fetchJson("index.json")), agent: params.agent, pose: params.pose, inspect: params.anim }
+      ? { ...itemFromInspect(decodeInspectLink(params.inspect), await engine.fetchJson("index.json")), agent: params.agent, pose: params.pose, inspect: params.anim, gloves: params.gloves }
       : { ...params, stickers: params.stickers ?? [], inspect: params.anim };
     engine.inspectFrame = params.anim ? params.frame : null;
     const loaded = engine.item;
     const sameCharms = JSON.stringify(loaded?.keychains ?? []) === JSON.stringify(item.keychains ?? []);
-    const samePose = (loaded?.agent ?? null) === (item.agent ?? null) && (loaded?.pose ?? null) === (item.pose ?? null) && !loaded?.anim && !item.inspect;
+    const samePose = (loaded?.agent ?? null) === (item.agent ?? null) && (loaded?.pose ?? null) === (item.pose ?? null) && !loaded?.anim && !item.inspect
+      && JSON.stringify(loaded?.worn ?? null) === JSON.stringify(item.agent && item.gloves ? item.gloves : null);
     if (loaded && loaded.weapon === item.weapon && !item.weapon.startsWith("@") && loaded.paint === item.paint && !params.variant && sameCharms && samePose) await engine.setItem(item);
     else await engine.load({ ...item, variant: params.variant });
     engine.renderer.background = params.background;

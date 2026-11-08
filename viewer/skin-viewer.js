@@ -10,6 +10,8 @@
  * agent (item_<defindex>: the "equipped" view, the agent holding the item; pose: a poses/index.json name),
  * anim (the first-person inspect animation: "1" for the weapon's first clip, or a clip name: played
  * once when shown, then held at its last frame; playInspect() plays it again, togglePause() pauses it),
+ * gloves (worn instead of the agent's own, in the equipped view and in first person:
+ * "sporty_gloves,<paint>,<seed>,<wear>", JSON { "weapon", "paint", "seed", "wear" }, or an inspect link of gloves),
  * stickers and keychains (JSON lists, as decodeInspectLink returns them: [{ slot, stickerId, wear,
  * rotation, offsetX, offsetY }], [{ stickerId, pattern, offsetX, offsetY, offsetZ }]; inspect links carry them),
  * background: a preset (studio, night, dusk, forest, light; viewer/backgrounds.js), a color, one of
@@ -33,9 +35,23 @@ import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";
 import { SkinEngine } from "../render/engine.js";
 import { backgroundColors, backgroundCss } from "./backgrounds.js";
 
-const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak", "stickers", "keychains", "agent", "pose", "anim"];
+const ITEM_ATTRIBUTES = ["weapon", "paint", "seed", "wear", "variant", "inspect", "stattrak", "stickers", "keychains", "agent", "pose", "anim", "gloves"];
 
 const jsonList = text => { try { const v = JSON.parse(text ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+
+/** The gloves attribute: { weapon, paint, seed, wear } from JSON or a gloves inspect link; null if none. */
+function parseGloves(text, index) {
+  try {
+    const [weapon, paint, seed, wear] = text.split(",");  // short form: weapon,paint,seed,wear
+    const v = /^\s*[{]/.test(text) ? JSON.parse(text) : index.weapons[weapon] ? { weapon, paint: paint || null, seed, wear }
+      : itemFromInspect(decodeInspectLink(text), index);
+    return index.weapons[v?.weapon]?.kind === "gloves"
+      ? { weapon: v.weapon, paint: v.paint ?? null, seed: Number(v.seed) || 0, wear: Number(v.wear) || 0 } : null;
+  } catch { return null; }
+}
+
+/** Whether the loaded worn gloves are the ones asked for (they only show on arms). */
+const sameGloves = (worn, gloves, armed) => !armed || JSON.stringify(worn ?? null) === JSON.stringify(gloves ?? null);
 
 class SkinViewer extends HTMLElement {
   static observedAttributes = ["assets", "quality", "background", ...ITEM_ATTRIBUTES];
@@ -103,6 +119,7 @@ class SkinViewer extends HTMLElement {
       keychains: jsonList(this.getAttribute("keychains")),
       agent: this.getAttribute("agent") || undefined,
       pose: this.getAttribute("pose") || undefined,
+      gloves: this.getAttribute("gloves") || undefined,
       inspect: this.getAttribute("anim") ? (this.getAttribute("anim") === "1" ? true : this.getAttribute("anim")) : undefined,
     };
   }
@@ -151,13 +168,16 @@ class SkinViewer extends HTMLElement {
       this.applyBackground();
     }
     const own = this.item;
+    const index = inspect || own.gloves ? await this.engine.fetchJson("index.json") : null;
+    const gloves = own.gloves ? parseGloves(own.gloves, index) : null;
     const item = inspect
-      ? { ...itemFromInspect(decodeInspectLink(inspect), await this.engine.fetchJson("index.json")), agent: own.agent, pose: own.pose, inspect: own.inspect }
-      : own;
+      ? { ...itemFromInspect(decodeInspectLink(inspect), index), agent: own.agent, pose: own.pose, inspect: own.inspect, gloves }
+      : { ...own, gloves };
     const start = performance.now();
     const loaded = this.engine.item;
     const sameModel = loaded && loaded.weapon === item.weapon && !item.weapon.startsWith("@") && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
       && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? [])  // a charm is a model: a new load
+      && sameGloves(loaded.worn, item.gloves, (loaded.agent || loaded.anim) && loaded.weaponData.kind !== "gloves")
       && (loaded.agent ?? undefined) === (loaded.anim ? undefined : item.agent) && (loaded.pose ?? undefined) === item.pose
       // in first person: the same clip and arms (a new seed or wear is a repaint)
       && (loaded.anim ? Boolean(item.inspect) && (item.inspect === true || item.inspect === loaded.anim.header.name) && (loaded.armsAgent ?? undefined) === item.agent

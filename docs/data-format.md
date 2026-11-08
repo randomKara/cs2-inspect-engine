@@ -89,6 +89,9 @@ A value that is not a texture is a number, a boolean or an array of numbers.
 ```
 
 - `models.<variant>.parts` is in the order of the mesh's primitives.
+- Knives and gloves also have a `held` variant, as modelled (in the hand). The gloves' one is
+  skinned to the arms' bones (`skin`) and includes the gloves' own forearm (a `plain` part, the
+  `bare_arms` material): worn gloves replace the agent's arms and hands, its sleeves stay.
 - `shader`: the part's render shader (`csgo_weapon`, `csgo_character`...); `attributes`: the
   material's numeric attributes (gloves: `left`, `seed_offset`).
 - `dynamic`: parameters the material computes at draw time, as expressions evaluated by

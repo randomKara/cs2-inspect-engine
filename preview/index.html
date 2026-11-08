@@ -33,7 +33,7 @@
   .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); color: var(--muted); font-size: 12px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; pointer-events: none; }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
-  form { width: min(1100px, calc(100% - 32px)); margin: 8px auto 14px; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 8px 10px;
+  form { width: min(1320px, calc(100% - 32px)); margin: 8px auto 14px; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 8px 10px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; flex: 1 1 140px; min-width: 0; }
   label.wide { flex: 1 1 170px; }
@@ -72,6 +72,14 @@
   .tile b { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tile small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tile.current { border-color: var(--accent); }
+  .tile { position: relative; }
+  .tile .wearbtn { position: absolute; top: 6px; left: 6px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  .tile .wearbtn:hover { border-color: var(--accent); color: var(--accent); }
+  .tile .wearbtn[aria-pressed=true] { border-color: var(--accent); color: #111; background: var(--accent); }
+  .banner { color: var(--accent); font-size: 13px; padding: 8px 16px 0; }
+  .banner[hidden] { display: none; }
+  body.ui-none header, body.ui-none form, body.ui-none .tools, body.ui-none .hint { display: none; }
   .empty { color: var(--muted); padding: 24px 16px; }
   @media (max-width: 640px) { label, label.wide { flex: 1 1 45%; } h1 { display: none; } form { margin-bottom: 10px; } .hint { display: none; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
@@ -100,6 +108,7 @@
   <div class="hint" id="hint"></div>
   <div id="menu" hidden>
     <div class="menubar" id="cats"></div>
+    <div class="banner" id="banner" hidden>Choose the gloves to wear</div>
     <div class="crumb" id="crumb" hidden></div>
     <div class="grid" id="grid"></div>
   </div>
@@ -111,6 +120,7 @@
   <label class="narrow">Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
   <label class="wide">Float <span class="wear"><input id="wearRange" type="range" min="0" max="1" step="0.001"><input id="wear" type="number" min="0" max="1" step="0.001"></span></label>
   <label class="wide" id="agentLabel">Agent <select id="agent"></select></label>
+  <label class="wide" id="glovesLabel">Gloves <button type="button" class="pick" id="glovesPick" title="Change the gloves worn"><img id="glovesImg" alt=""><span id="glovesName"></span></button></label>
   <label class="wide" id="clipLabel" hidden>Animation <select id="clip"></select></label>
 </form>
 
@@ -167,7 +177,7 @@ for (const e of entries) e.text = fold(`${e.name} ${e.sub}`);
 
 // -- state ---------------------------------------------------------------------------------------
 const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null,
-  view: "item", agent: null, clip: null, customName: null };
+  view: "item", agent: null, clip: null, customName: null, gloves: null };
 const agents = items.filter(it => it.kind === "agent").sort((a, b) => a.displayName.localeCompare(b.displayName));
 $("agent").innerHTML = agents.map(it => `<option value="${it.key}">${esc(it.displayName)}</option>`).join("");
 state.agent = agents[0]?.key ?? null;
@@ -184,6 +194,42 @@ try {  // the game's scenes (its menu backgrounds), when the assets have them
 const holdable = () => byKey.get(state.weapon)?.kind === "weapon";
 const inspectable = () => holdable() || byKey.get(state.weapon)?.kind === "gloves";
 const view = () => (state.view === "fp" && inspectable()) || (state.view === "equipped" && holdable()) ? state.view : "item";
+
+// -- worn gloves: { weapon, paint, seed, wear } on the arms instead of the agent's own --------------
+const WEAR_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-1.5a1.5 1.5 0 013 0V11m0-.5a1.5 1.5 0 013 0V12m0 0a1.5 1.5 0 013 0v3a7 7 0 01-7 7h-1a7 7 0 01-6-3.5L3.5 14a1.5 1.5 0 012.6-1.5L8 15"/></svg>`;
+/** Gloves from an object, "weapon,paint,seed,wear" or a gloves inspect link; null for none or unknown. */
+function parseGloves(v) {
+  if (!v) return null;
+  try {
+    if (typeof v === "string") {
+      const [weapon, paint, seed, wear] = v.split(",");
+      v = byKey.has(weapon) ? { weapon, paint, seed, wear } : itemFromInspect(decodeInspectLink(v), index);
+    }
+    if (byKey.get(v.weapon)?.kind !== "gloves") return null;
+    const paint = paintsOf.get(v.weapon)?.includes(v.paint) ? v.paint : paintsOf.get(v.weapon)?.[0] ?? null;
+    return { weapon: v.weapon, paint, seed: Math.max(0, Math.min(1000, Math.round(Number(v.seed) || 0))),
+      wear: Math.max(0, Math.min(1, Number(v.wear ?? 0.15) || 0)) };
+  } catch { return null; }
+}
+const glovesText = g => (g ? [g.weapon, g.paint ?? "", g.seed, +g.wear.toFixed(6)].join(",") : "");
+const sameGloveFinish = (key, paint) => state.gloves?.weapon === key && state.gloves?.paint === paint;
+
+/** Wears these gloves (null: the agent's own); shown on the arms of the current weapon. */
+function wearGloves(key, paint) {
+  // the gloves on screen keep their pattern and float
+  const own = state.weapon === key && state.paint === paint ? { seed: state.seed, wear: state.wear } : {};
+  state.gloves = key ? parseGloves({ weapon: key, paint, seed: 0, wear: 0.15, ...own }) : null;
+  if (holdable() && view() === "item") state.view = "fp";  // gloves only show on arms
+  apply();
+}
+
+function showGloves() {
+  const g = state.gloves, it = g && byKey.get(g.weapon), p = g && index.paints[g.paint];
+  $("glovesName").textContent = it ? `★ ${it.displayName}${p ? " | " + p.displayName : ""}` : "Agent's own";
+  const img = g ? thumb(`${g.weapon}/${g.paint}`) ?? thumb(g.weapon) : null;
+  $("glovesImg").src = img ?? "";
+  $("glovesImg").hidden = !img;
+}
 
 function fillPaints() {
   const it = byKey.get(state.weapon);
@@ -234,6 +280,10 @@ function apply() {
   const v = view();
   if ((v === "equipped" || v === "fp") && state.agent) viewer.setAttribute("agent", state.agent); else viewer.removeAttribute("agent");
   if (v === "fp") viewer.setAttribute("anim", state.clip ?? "1"); else viewer.removeAttribute("anim");
+  const wearing = v !== "item" && it?.kind === "weapon" && state.gloves;
+  if (wearing) viewer.setAttribute("gloves", glovesText(state.gloves)); else viewer.removeAttribute("gloves");
+  showGloves();
+  $("glovesLabel").hidden = v === "item" || it?.kind !== "weapon";
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
   $("equip").setAttribute("aria-pressed", v === "equipped");
   $("fpBtn").setAttribute("aria-pressed", v === "fp");
@@ -245,15 +295,19 @@ function apply() {
     : v === "fp" ? "<kbd>F</kbd> inspect again · <kbd>Space</kbd> pause · <kbd>Esc</kbd> back"
     : "<kbd>F</kbd> inspect in first person · drag to turn · scroll to zoom";
   const q = new URLSearchParams({ weapon: state.weapon, ...(state.paint ? { paint: state.paint } : {}), seed: state.seed, ...(it?.kind === "charm" ? {} : { wear: state.wear }) });
-  const extra = new URLSearchParams({ ...(v !== "item" ? { view: v, agent: state.agent } : {}), ...(v === "fp" && state.clip ? { clip: state.clip } : {}) });
+  const extra = new URLSearchParams({ ...(v !== "item" ? { view: v, agent: state.agent } : {}), ...(v === "fp" && state.clip ? { clip: state.clip } : {}),
+    ...(state.gloves ? { gloves: glovesText(state.gloves) } : {}), ...(bgFromUrl !== null || $("bg").value !== "studio" ? { bg: $("bg").value } : {}),
+    ...(document.body.classList.contains("ui-none") ? { ui: "none" } : {}) });
   const own = state.inspect ? new URLSearchParams({ inspect: state.inspect }) : q;
   history.replaceState(null, "", "?" + own + (extra.toString() ? "&" + extra : ""));
   const bg = $("bg").value;
   viewer.setAttribute("background", bg);
   const shot = new URLSearchParams(own);
   if (v !== "item") shot.set("agent", state.agent);
+  if (wearing) shot.set("gloves", glovesText(state.gloves));
   if (v === "fp") { shot.set("anim", state.clip ?? "1"); shot.set("frame", "45"); }
   $("shot").href = "../v1/shot?" + shot + "&width=1920&height=1080" + (bg === "transparent" ? "" : "&background=" + bg);
+  tell("state", publicState());
 }
 
 // Any change made by hand leaves the inspect link: its stickers and charm go with it.
@@ -294,13 +348,17 @@ $("cats").innerHTML = CATEGORIES.map(([k, l]) => `<button type="button" data-cat
   `<button type="button" class="close" id="menuClose" aria-label="Close">✕</button>`;
 
 function tile(e) {
-  const cur = e.key === state.weapon && (e.paint ?? null) === (state.paint ?? null) ? " current" : "";
-  const img = e.img ? `<img loading="lazy" src="${e.img}" alt="">` : `<span class="noimg">No image</span>`;
-  return `<button type="button" class="tile${cur}" data-key="${e.key}" data-paint="${e.paint ?? ""}" data-open="${e.open ? 1 : ""}">${img}<b>${esc(e.name)}</b>${e.sub ? `<small>${esc(e.sub)}</small>` : ""}</button>`;
+  const cur = menu.gloves ? (e.key ? sameGloveFinish(e.key, e.paint) : !state.gloves) : e.key === state.weapon && (e.paint ?? null) === (state.paint ?? null);
+  const img = e.img ? `<img loading="lazy" src="${e.img}" alt="">` : `<span class="noimg">${e.key ? "No image" : "Agent's own gloves"}</span>`;
+  // a glove finish: a button in its corner wears it (the item shown stays)
+  const worn = e.paint && byKey.get(e.key)?.kind === "gloves" && !menu.gloves
+    ? `<span class="wearbtn" role="button" data-wear="1" title="Wear these gloves" aria-label="Wear these gloves" aria-pressed="${sameGloveFinish(e.key, e.paint)}">${WEAR_ICON}</span>` : "";
+  return `<button type="button" class="tile${cur ? " current" : ""}" data-key="${e.key}" data-paint="${e.paint ?? ""}" data-open="${e.open ? 1 : ""}">${worn}${img}<b>${esc(e.name)}</b>${e.sub ? `<small>${esc(e.sub)}</small>` : ""}</button>`;
 }
 
 function drawMenu() {
   for (const b of $("cats").querySelectorAll("[data-cat]")) b.setAttribute("aria-pressed", b.dataset.cat === menu.cat && !menu.query);
+  $("banner").hidden = !menu.gloves;
   const q = menu.query ? fold(menu.query).split(/\s+/).filter(Boolean) : null;
   let list;
   $("crumb").hidden = true;
@@ -322,31 +380,40 @@ function drawMenu() {
       return { key: it.key, paint: null, name: star(it) + it.displayName, sub: open ? `${n} finishes` : "", img, open };
     });
   }
+  if (menu.gloves) {  // choosing gloves to wear: their finishes only, and the agent's own first
+    list = (q ? list : menu.weapon ? list : entries.filter(e => e.it.kind === "gloves")).filter(e => e.paint && e.it.kind === "gloves");
+    if (!q) list.unshift({ key: "", paint: null, name: "Agent's own gloves", sub: "", img: null });
+  }
   $("grid").innerHTML = list.length ? list.map(tile).join("") : `<div class="empty">Nothing found.</div>`;
   $("grid").scrollTop = 0;
 }
 
-function openMenu(cat) {
+function openMenu(cat, gloves = false) {
   const it = byKey.get(state.weapon);
+  menu.gloves = gloves;
+  if (gloves) cat = "gloves";
   menu.cat = cat ?? it?.cat ?? "rifles";
   menu.weapon = cat ? null : (it?.kind === "weapon" || it?.kind === "gloves") ? state.weapon : null;
   menu.query = $("search").value.trim();
   $("menu").hidden = false;
   drawMenu();
 }
-const closeMenu = () => { $("menu").hidden = true; };
+const closeMenu = () => { $("menu").hidden = true; menu.gloves = false; };
 
 $("cats").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.id === "menuClose") return closeMenu();
   menu.cat = b.dataset.cat; menu.weapon = null; menu.query = ""; $("search").value = "";
+  if (menu.cat !== "gloves") menu.gloves = false;
   drawMenu();
 });
 $("crumb").addEventListener("click", e => { if (e.target.id === "back") { menu.weapon = null; drawMenu(); } });
 $("grid").addEventListener("click", e => {
   const t = e.target.closest(".tile");
   if (!t) return;
+  if (e.target.closest("[data-wear]")) { wearGloves(t.dataset.key, t.dataset.paint); drawMenu(); return; }
+  if (menu.gloves) { wearGloves(t.dataset.key || null, t.dataset.paint || null); $("search").value = ""; closeMenu(); return; }
   if (t.dataset.open) { menu.weapon = t.dataset.key; drawMenu(); return; }
   choose(t.dataset.key, t.dataset.paint || null);
   $("search").value = "";
@@ -355,10 +422,11 @@ $("grid").addEventListener("click", e => {
 // what the pointer rests on starts downloading
 $("grid").addEventListener("pointerover", e => {
   const t = e.target.closest(".tile");
-  if (t && !t.dataset.open) viewer.prefetch({ weapon: t.dataset.key, paint: t.dataset.paint || null });
+  if (t && !t.dataset.open && t.dataset.key) viewer.prefetch({ weapon: t.dataset.key, paint: t.dataset.paint || null });
 });
 $("pick").addEventListener("click", () => openMenu());
-$("search").addEventListener("focus", () => openMenu());
+$("glovesPick").addEventListener("click", () => openMenu(null, true));
+$("search").addEventListener("focus", () => { if ($("menu").hidden) openMenu(); });
 const isLink = t => /csgo_econ_action_preview|^[\s]*steam:\/\//i.test(t);
 $("search").addEventListener("input", () => {
   const text = $("search").value.trim();
@@ -442,8 +510,63 @@ viewer.addEventListener("skin-load", e => {
   const tag = state.customName ? ` “${state.customName}”` : "";
   status.textContent = `${it?.displayName ?? e.detail.weapon}${p ? " | " + p.displayName : ""}${tag} · ${Math.round(e.detail.ms)} ms`;
   fillClips();
+  tell("load", { ...publicState(), ms: Math.round(e.detail.ms) });
 });
-viewer.addEventListener("skin-error", e => { status.className = "error"; status.textContent = e.detail?.message ?? "Could not load this item"; });
+viewer.addEventListener("skin-error", e => {
+  status.className = "error"; status.textContent = e.detail?.message ?? "Could not load this item";
+  tell("error", { message: status.textContent });
+});
+viewer.addEventListener("inspect-end", () => tell("inspect-end", {}));
+
+// -- control from a parent page (iframe): window.postMessage -------------------------------------------
+// In:  { type: "skin-engine:set", ...any of weapon, paint, seed, wear, inspect, view, agent, clip, gloves, background, ui }
+//      { type: "skin-engine:play" } (the inspect from its start), { type: "skin-engine:pause", paused? }, { type: "skin-engine:get" }
+// Out: { type: "skin-engine:ready" | "state" | "load" | "error" | "inspect-end", ... } (to the parent page)
+function publicState() {
+  const it = byKey.get(state.weapon);
+  return { weapon: state.weapon, paint: state.paint, seed: state.seed, wear: state.wear, inspect: state.inspect, view: view(),
+    agent: state.agent, clip: state.clip, gloves: state.gloves, background: $("bg").value, ui: document.body.classList.contains("ui-none") ? "none" : "full",
+    name: it ? `${star(it)}${it.displayName}${index.paints[state.paint] ? " | " + index.paints[state.paint].displayName : ""}` : null,
+    url: location.href };
+}
+function tell(type, data) {
+  if (window.parent !== window) window.parent.postMessage({ type: `skin-engine:${type}`, ...data }, "*");
+}
+function setBackground(bg) {
+  const select = $("bg");
+  if (![...select.options].some(o => o.value === bg)) select.add(new Option(bg, bg));  // a color: #rrggbb
+  select.value = bg;
+}
+window.addEventListener("message", e => {
+  const m = e.data;
+  if (!m || typeof m !== "object" || typeof m.type !== "string" || !m.type.startsWith("skin-engine:")) return;
+  try {
+    const action = m.type.slice("skin-engine:".length);
+    if (action === "play") { if (view() === "fp") viewer.playInspect(); else setView("fp"); return; }
+    if (action === "pause") { if (m.paused === undefined || m.paused !== viewer.paused) viewer.togglePause(); return; }
+    if (action === "get") { e.source?.postMessage({ type: "skin-engine:state", ...publicState() }, "*"); return; }
+    if (action !== "set") return;
+    if (m.inspect) { fromLink(m.inspect); state.clip = null; }
+    else if (m.weapon && byKey.has(m.weapon)) {
+      if (m.weapon !== state.weapon) state.clip = null;
+      leaveLink();
+      state.weapon = m.weapon;
+      state.paint = m.paint ?? null;
+    } else if ("paint" in m) { leaveLink(); state.paint = m.paint || null; }
+    if (m.seed !== undefined) state.seed = Math.max(0, Math.round(Number(m.seed) || 0));
+    if (m.wear !== undefined) state.wear = Math.max(0, Math.min(1, Number(m.wear) || 0));
+    if (byKey.get(m.agent)?.kind === "agent") { state.agent = m.agent; $("agent").value = m.agent; viewer.preloadAgent(m.agent); }
+    if ("gloves" in m) state.gloves = parseGloves(m.gloves);
+    if ("clip" in m) state.clip = m.clip || null;
+    if (["item", "equipped", "fp"].includes(m.view)) { if (m.view === "fp" && view() !== "fp") state.lastView = view(); state.view = m.view; }
+    if (typeof m.background === "string") setBackground(m.background);
+    if (m.ui === "none" || m.ui === "full") document.body.classList.toggle("ui-none", m.ui === "none");
+    closeMenu();
+    apply();
+  } catch (err) {
+    tell("error", { message: err.message });
+  }
+});
 
 // Start from the URL when it names an item or carries an inspect link.
 const url = new URLSearchParams(location.search);
@@ -458,7 +581,12 @@ if (url.get("inspect")) {
 if (["item", "equipped", "fp"].includes(url.get("view"))) state.view = url.get("view");
 if (byKey.get(url.get("agent"))?.kind === "agent") { state.agent = url.get("agent"); $("agent").value = state.agent; }
 state.clip = url.get("clip") || null;
+state.gloves = parseGloves(url.get("gloves"));
+const bgFromUrl = url.get("bg");
+if (bgFromUrl) setBackground(bgFromUrl);
+if (url.get("ui") === "none") document.body.classList.add("ui-none");
 apply();
+tell("ready", { ...publicState(), version: 1 });
 </script>
 </body>
 </html>
