@@ -11,6 +11,8 @@ from .meshes import VERTEX_ARRAYS
 # Values of the weapon's render material the engine uses. Everything else (stickers...) is dropped.
 RENDER_TEXTURES = ("g_tColor", "g_tNormal", "g_tAmbientOcclusion", "g_tMetalness", "g_tRoughness", "g_tTintMask",
                    "g_tGlitterNormal", "g_tSelfIllumMask",
+                   # csgo_weapon's detail texture (charms: an art placed by the pattern)
+                   "g_tDetail",
                    # stickers (csgo_weapon F_STICKERS): where they may go and their wear, the scratches
                    "g_tStickerWepInputs", "g_tStickerScratches",
                    # csgo_vertexlitgeneric (cases, coins, pins): a decal over the color, on the second UVs

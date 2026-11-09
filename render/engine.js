@@ -10,6 +10,7 @@
  */
 
 import { runRecipe } from "../core/recipe.js";
+import { texCoordTransform } from "../core/transform.js";
 import { readsSrgb, shaderUniforms, srgbToLinear, staticCombo, staticComboId } from "../core/shader-values.js";
 import { evaluate } from "../core/expression.js";
 import { Compositor } from "./composite.js";
@@ -17,6 +18,7 @@ import { createContext, createHalfFloatTexture, createMipChainTexture, createSam
 import { uploadGlb } from "./glb.js";
 import { lookAt, multiply, perspective, vec3 } from "./math.js";
 import { LIQUID_DEFAULTS, LIQUID_SCALARS, WeaponRenderer } from "./weapon.js";
+import { GAME_RIGS } from "./game-lights.js";
 
 /** Picks texture and composite sizes for the device. */
 function defaultQuality() {
@@ -166,6 +168,13 @@ function colorAdjustments(target, dynamic = {}, seed = 0) {
     roughMetal: [first(values.g_fTextureRoughnessContrast, 1), first(values.g_fTextureRoughnessBrightness, 1),
       ...(Array.isArray(values.g_vMetalnessRemapRange) ? values.g_vMetalnessRemapRange.slice(0, 2) : [0, 1])],
     pearlescentScale: first(values.g_flPearlescentScale, 0),
+    // csgo_weapon's detail texture (charms: an art the pattern turns, moves and scales)
+    detail: values.g_tDetail ? {
+      blend: first(values.g_fDetailBlendFactor, 1), mask: first(values.g_bMaskDetailTextureByTintMask, 0) ? 1 : 0,
+      mode: first(values.g_nDetailBlendMode, 0) === 1 ? 1 : 0,
+      xform: texCoordTransform(first(values.g_vDetailTexCoordScale, 1), first(values.g_flDetailTexCoordRotation, 0),
+        ...(Array.isArray(values.g_vDetailTexCoordOffset) ? values.g_vDetailTexCoordOffset.slice(0, 2) : [0, 0])),
+    } : null,
     iridescence: first(values.F_IRIDESCENCE, 0) === 1
       ? [first(values.g_flIridescentStrength, 1), first(values.g_flIridescentScale, 1), first(values.g_flIridescentHueShift, 0.5)]
       : [0, 0, 0],
@@ -327,10 +336,81 @@ function blendTrs(a, b, k) {
 
 const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
 const CARD_LIGHT = 3.0;
+// "game" lighting (the inspect view's own lights, render/game-lights.js): gains of its direct lights
+// and of the room's light (the environment: the probes carry the map's baked lights), fitted on CS2
+// captures (golden/compare.py)
+const GAME_LIGHT_GAIN = 1.0;
+const GAME_ROOM_GAIN = 1.0;
+
+/** Which of the game's inspect setups lights an item (render/game-lights.js). */
+function rigKind(item) {
+  const kind = item.weaponData?.kind;
+  if (item.agent) return "agent";
+  if (kind === "gloves") return "gloves";
+  if (kind === "weapon") return /knife|bayonet/.test(item.weapon) ? "knife" : "weapon";
+  return "display";
+}
 const CARD_ENV_SPECULAR = 0.25;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** Inverse of a rigid column-major 4x4 (rotation and translation). */
+// -- a charm swinging in first person -----------------------------------------------------------
+
+const rotate3 = (m, v) => [m[0] * v[0] + m[4] * v[1] + m[8] * v[2], m[1] * v[0] + m[5] * v[1] + m[9] * v[2], m[2] * v[0] + m[6] * v[1] + m[10] * v[2]];
+const unrotate3 = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[4] * v[0] + m[5] * v[1] + m[6] * v[2], m[8] * v[0] + m[9] * v[1] + m[10] * v[2]];
+const transform3 = (m, v) => rotate3(m, v).map((c, i) => c + m[12 + i]);
+const unit3 = v => { const l = Math.hypot(...v) || 1; return v.map(c => c / l); };
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+/** Column-major rotation taking unit vector a onto unit vector b. */
+function rotationBetween(a, b) {
+  const v = cross3(a, b), c = dot3(a, b);
+  if (c < -0.9999) return [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const k = 1 / (1 + c);
+  return [v[0] * v[0] * k + c, v[1] * v[0] * k + v[2], v[2] * v[0] * k - v[1], 0,
+    v[0] * v[1] * k - v[2], v[1] * v[1] * k + c, v[2] * v[1] * k + v[0], 0,
+    v[0] * v[2] * k + v[1], v[1] * v[2] * k - v[0], v[2] * v[2] * k + c, 0, 0, 0, 0, 1];
+}
+
+// A charm on its ring swings as a damped pendulum (length about 1.5 inches, the clips' units):
+// it hangs along gravity, taken as its rest direction with the weapon as held at the clip's start,
+// and lags behind the weapon's turns and moves (the ring's acceleration as a pseudo force).
+const CHARM_STIFFNESS = 386 / 1.5, CHARM_DAMPING = 3;
+
+/** The charm's matrix in the weapon's frame at this frame of the inspect clip (anim.swing: its state). */
+function swingCharm(anim, rigid, base, frame) {
+  const fps = anim.header.fps ?? 30;
+  const pivot = [base[12], base[13], base[14]];
+  const rest = unit3([-base[4], -base[5], -base[6]]);  // the charm model's down (-y): how it hangs at rest
+  const ring = transform3(rigid, pivot);
+  let s = anim.swing;
+  const dt = s ? (frame - s.frame) / fps : 0;
+  if (!s || dt < 0 || dt > 0.25) {  // the first frame, or a jump (seek, loop): at rest
+    const down = rotate3(rigid, rest);
+    s = anim.swing = { frame, gravity: s?.gravity ?? down, dir: down, vel: [0, 0, 0], ring, ringVel: [0, 0, 0] };
+  } else if (dt > 0) {
+    const ringVel = ring.map((c, i) => (c - s.ring[i]) / dt);
+    const accel = ringVel.map((c, i) => (c - s.ringVel[i]) / dt);
+    const steps = Math.ceil(dt * 240), h = dt / steps;
+    for (let n = 0; n < steps; n++) {
+      // gravity minus the ring's acceleration, the part across the string pulls the charm round
+      const g = s.gravity.map((c, i) => c * 386 - accel[i] * 0.5);
+      const across = g.map((c, i) => c - s.dir[i] * dot3(g, s.dir));
+      s.vel = s.vel.map((v, i) => v + (across[i] * CHARM_STIFFNESS / 386 - v * CHARM_DAMPING) * h);
+      s.dir = unit3(s.dir.map((c, i) => c + s.vel[i] * h));
+      const along = dot3(s.vel, s.dir);
+      s.vel = s.vel.map((v, i) => v - s.dir[i] * along);
+    }
+    s.frame = frame; s.ring = ring; s.ringVel = ringVel;
+  }
+  // the swing: the rest direction turned onto the current one, about the ring
+  const r = rotationBetween(rest, unit3(unrotate3(rigid, s.dir)));
+  const toRing = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pivot[0], pivot[1], pivot[2], 1];
+  const fromRing = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -pivot[0], -pivot[1], -pivot[2], 1];
+  return mulColumns(mulColumns(mulColumns(toRing, r), fromRing), base);
+}
+
 function invertRigid(m) {
   const r = [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1];
   const t = [m[12], m[13], m[14]];
@@ -457,6 +537,10 @@ export class SkinEngine {
     this.stickerSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.orbit = { yaw: 0, pitch: 0, distance: 1, target: [0, 0, 0], fov: 0.5 };
+    // lighting: "studio" (hand-tuned rig) or "game" (the inspect view's lights); gameGain: direct, room
+    this.lighting = options.lighting ?? "studio";
+    this.gameGain = [GAME_LIGHT_GAIN, GAME_ROOM_GAIN];
+    this.defaultGameGain = this.gameGain;
     this.item = null;
     this.clock = null;  // seconds, for things that move by themselves (liquids); null: still
   }
@@ -793,7 +877,10 @@ export class SkinEngine {
         .filter(p => !(gloves && SHARED_ARMS.test(p.info.material)));
       if (worn) arms.push(...worn.parts.map(p => ({ ...p, arms: true })));
     }
-    for (const p of weaponParts) p.held = true;
+    for (const p of weaponParts) {
+      p.held = true;
+      if (p.attached) p.charmBase = p.model;  // a charm: its place on the weapon, kept for the swing
+    }
     // the weapon's own bones, moved by the clip (bolt, magazine, a butterfly knife's handles), or
     // worn gloves' hand bones
     let weaponBones = null;
@@ -859,7 +946,9 @@ export class SkinEngine {
       const rigid = mulColumns(wpn, anim.own);
       const m = new Float32Array(rigid);
       const identity = new Float32Array(trsColumns([0, 0, 0, 0, 0, 0, 1]));
-      for (const p of anim.weaponParts) p.model = p.bones === anim.weaponBones && anim.weaponBones ? identity : m;
+      const charm = anim.weaponParts.find(p => p.charmBase);
+      const swung = charm ? new Float32Array(mulColumns(rigid, swingCharm(anim, rigid, charm.charmBase, frame))) : null;
+      for (const p of anim.weaponParts) p.model = p.bones === anim.weaponBones && anim.weaponBones ? identity : p.charmBase ? swung : m;
       if (anim.weaponSkin) {
         // a bone the clip moves: placed relative to the weapon's root, the root on "wpn"
         const root = byName.weapon ? mulColumns(wpn, invertRigid(byName.weapon)) : null;
@@ -1092,12 +1181,13 @@ export class SkinEngine {
       if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
         // agents (their bodies, the first-person arms) are always shown at full resolution
         const tex = (ref, srgb) => this.texture(ref, srgb, part.agent || part.arms);
-        const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum, decal] = await Promise.all([
+        const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum, decal, detail] = await Promise.all([
           tex(target.g_tColor, true), tex(target.g_tMetalness, false),
           tex(target.g_tNormal, false), tex(target.g_tAmbientOcclusion, false),
           tex(target.g_tTintMask, false), tex(target.g_tGlitterNormal, false),
           tex(target.g_tSelfIllumMask, false),
           target.F_DECAL_TEXTURE && part.primitive.stickerUv ? tex(target.g_tDecal, true) : null,
+          target.g_tDetail ? tex(target.g_tDetail, true) : null,
         ]);
         if (!current()) return;
         next.textures = {
@@ -1105,7 +1195,7 @@ export class SkinEngine {
           normal: normal ?? this.defaults.normal, occlusion: occlusion ?? this.defaults.white,
           tintMask: tintMask ?? this.defaults.white, glitter: glitter ?? this.defaults.normal,
           selfIllum: selfIllum ?? this.defaults.white,
-          decal,
+          decal, detail,
         };
         const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
         // csgo_weapon's self-illumination (the StatTrak display), alpha test and depth bias
@@ -1415,7 +1505,7 @@ export class SkinEngine {
     // module only on StatTrak items, its display showing the counter
     const stattrak = this.item.stattrak;
     const parts = this.item.parts
-      .filter(p => p.textures?.albedo && (p.info.role !== "stattrak" || stattrak !== null))
+      .filter(p => p.textures?.albedo && (p.info.role !== "stattrak" || stattrak !== null) && (!this.partFilter || this.partFilter(p)))
       .map(p => ({ ...p, sampler: this.meshSampler, statTrak: p.info.target?.F_STATTRAK ? stattrak : -1 }));
     const view = this.basis();
     const pendulum = this.item.pendulum;
@@ -1435,8 +1525,12 @@ export class SkinEngine {
     // 2026-11-09): lit far more than a weapon (its paper shows near white), and a new, glossy
     // sticker reflects little (the room behind the camera is dark; ours would veil it)
     const card = this.item.weapon === "@card";
-    this.renderer.lightDiffuse = card ? CARD_LIGHT : 1.0;
-    this.renderer.envSpecular = card ? CARD_ENV_SPECULAR : 1.0;
+    const game = this.lighting === "game";
+    this.renderer.lightDiffuse = card && !game ? CARD_LIGHT : 1.0;
+    this.renderer.envSpecular = card && !game ? CARD_ENV_SPECULAR : 1.0;
+    this.renderer.rig = game ? GAME_RIGS[rigKind(this.item)].map(({ axis, light }) =>
+      ({ axis, light: [light[0] * this.gameGain[0], light[1] * this.gameGain[0], light[2] * this.gameGain[0], light[3]] })) : null;
+    this.renderer.envDiffuseScale = game ? this.gameGain[1] : 1;
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

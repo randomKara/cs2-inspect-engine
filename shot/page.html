@@ -54,6 +54,8 @@
     engine.renderer.backdrop = params.backdrop ? backgroundColors(params.backdrop) : a > 0 ? [[r, g, b], [r, g, b], [r, g, b]].map(c => c.map(v => v / a)) : null;
     await engine.setEnvironment(params.scene ?? null);  // a game scene: drawn behind the item, lights it
     engine.renderer.debug = params.debug ?? 0;
+    engine.lighting = params.lighting ?? "studio";
+    engine.gameGain = params.gain ?? engine.defaultGameGain;
     engine.setView(params);
     engine.render();
     // A context lost during the render leaves a blank canvas: fail (the service retries on a new
@@ -70,6 +72,101 @@
     }
     const blob = await new Promise(resolve => out.toBlob(resolve, params.type, params.quality));
     return { image: await toBase64(blob), item: { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear } };
+  };
+  // Every seed of one skin, for the pattern comparator (/v1/patterns): the item loads once, each
+  // seed is a re-paint. For each seed and side (yaws), a thumbnail goes into a sheet of
+  // `perSheet` tiles and the item's pixels are sorted into color classes (hue on the sRGB render,
+  // greys left out). Returns the sheets (base64 webp per side), and per seed the classes'
+  // shares per side and the pattern's position (the recipe's rolled values: offsets, rotation).
+  const CLASSES = [["red", 345, 15], ["orange", 15, 40], ["gold", 40, 70], ["green", 70, 170], ["blue", 170, 255], ["purple", 255, 290], ["pink", 290, 345]];
+  function classify(pixels, mask) {
+    const counts = Object.fromEntries([...CLASSES.map(c => [c[0], 0]), ["grey", 0]]);
+    let total = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] < 128 || mask[i + 3] < 128) continue;
+      total++;
+      const r = pixels[i] / 255, g = pixels[i + 1] / 255, b = pixels[i + 2] / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      const s = max ? d / max : 0;
+      if (s < 0.25 || max < 0.12) { counts.grey++; continue; }
+      let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h = (h * 60 + 360) % 360;
+      const c = CLASSES.find(([, a, z]) => (a < z ? h >= a && h < z : h >= a || h < z));
+      counts[c[0]]++;
+    }
+    return Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, total ? Math.round((v / total) * 1000) / 10 : 0]));
+  }
+  window.renderPatterns = async ({ weapon, paint, wear = 0, from = 0, to = 1000, yaws = [0, 180], width = 512, height = 256,
+    tile = [192, 96], perSheet = 100 }) => {
+    resetIfLost();
+    canvas.width = width;
+    canvas.height = height;
+    engine ??= await SkinEngine.create(canvas, { assets: "../assets/", quality: "high", progressive: false, preserveDrawingBuffer: true });
+    await engine.load({ weapon, paint, seed: from, wear, stickers: [], keychains: [] });
+    engine.renderer.background = [0, 0, 0, 0];
+    engine.renderer.backdrop = null;
+    await engine.setEnvironment(null);
+    const gl = engine.gl, pixels = new Uint8Array(width * height * 4), metal = new Uint8Array(width * height * 4);
+    // framing: the item filling the thumbnail (its silhouette in a first render)
+    engine.setView({ yaw: 0, pitch: 0, zoom: 1 });
+    engine.render();
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let x0 = width, x1 = 0, y0 = height, y1 = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] < 128) continue;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const zoom = x1 > x0 ? 0.94 * Math.min(width / (x1 - x0 + 1), height / (y1 - y0 + 1)) : 1;
+    // the painted surface per side (parts the finish applies to): only its pixels are measured
+    const masks = yaws.map(yaw => {
+      engine.partFilter = p => Boolean(p.rolled && Object.keys(p.rolled).length);
+      engine.setView({ yaw, pitch: 0, zoom });
+      engine.render();
+      const m = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, m);
+      engine.partFilter = null;
+      return m;
+    });
+    const cols = 10, rows = Math.ceil(perSheet / cols);
+    const sheets = yaws.map(() => []);
+    let sheet = null;
+    const seeds = [];
+    for (let seed = from; seed <= to; seed++) {
+      const k = seed - from, slot = k % perSheet;
+      if (slot === 0) {
+        sheet = yaws.map(() => { const c = document.createElement("canvas"); c.width = cols * tile[0]; c.height = rows * tile[1]; return c; });
+        sheets.forEach((list, i) => list.push(sheet[i]));
+      }
+      await engine.setItem({ seed });
+      const row = { seed, sides: [] };
+      for (let i = 0; i < yaws.length; i++) {
+        engine.setView({ yaw: yaws[i], pitch: 0, zoom });
+        // the finish's own colors (albedo, no light: the room's reflections would read as blue) on
+        // its metal (the patterned finishes are metallic, a stock's wood is not)
+        engine.renderer.debug = 3;
+        engine.render();
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, metal);
+        engine.renderer.debug = 1;
+        engine.render();
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        let metallic = 0, painted = 0;
+        for (let j = 0; j < metal.length; j += 4) {
+          if (masks[i][j + 3] < 128) { metal[j + 3] = 0; continue; }
+          painted++;
+          if (metal[j] > 100) metallic++; else metal[j + 3] = 0;
+        }
+        row.sides.push(classify(pixels, metallic > painted * 0.1 ? metal : masks[i]));
+        engine.renderer.debug = 0;
+        engine.render();
+        sheet[i].getContext("2d").drawImage(canvas, (slot % cols) * tile[0], Math.floor(slot / cols) * tile[1], tile[0], tile[1]);
+      }
+      const part = engine.item.parts.find(p => p.rolled && Object.keys(p.rolled).length);
+      row.position = part ? part.rolled : null;
+      seeds.push(row);
+    }
+    if (gl.isContextLost()) throw new Error("WebGL context lost");
+    const encode = async c => toBase64(await new Promise(resolve => c.toBlob(resolve, "image/webp", 0.85)));
+    return { cols, tile, perSheet, seeds, sheets: await Promise.all(sheets.map(list => Promise.all(list.map(encode)))) };
   };
   // True when no pixel differs from the background: the GPU dropped the frame.
   function isBlank(gl, background) {

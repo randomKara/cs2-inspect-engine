@@ -6,6 +6,11 @@
  *       optional: width, height (default 1280x720), format (webp | png | jpeg), quality (0..1),
  *       yaw, pitch (degrees, relative to the side view), zoom, span (view width in model units:
  *       fixed framing for every weapon), background (hex, e.g. 111317, a preset or a game scene: italy, dust2...)
+ *   GET /v1/patterns?weapon=weapon_ak47&paint=cu_ak47_case_hardened[&wear=0.01]
+ *       -> 202 { status: "pending" } while every seed (0-1000) is rendered (about a minute), then
+ *          { seeds: [{ seed, sides: [{ red, orange, gold, green, blue, purple, pink, grey }], position }],
+ *            sides: [{ yaw, sheets: [url] }], cols, tile, perSheet }: thumbnail sheets of 100 seeds, color
+ *          shares (% of the item's pixels) per side (0: the inspect view, 180: the other side)
  *   GET /v1/health                                                        -> { ok, pages, cached }
  *   GET /viewer/..., /render/..., /core/..., /examples/..., /assets/...   -> static files (CORS open)
  *
@@ -98,6 +103,16 @@ class PagePool {
     }
   }
 
+  /** Runs fn(page) on a page of its own, then replaces the page (a long job fills its memory). */
+  async run(fn) {
+    const page = await this.acquire();
+    try {
+      return await fn(page);
+    } finally {
+      this.retire(page);
+    }
+  }
+
   retire(page) {
     this.count--;
     page.close().catch(() => {});
@@ -132,6 +147,15 @@ function shotParams(query) {
     yaw: num("yaw", 0, -360, 360), pitch: num("pitch", 0, -90, 90), zoom: num("zoom", 1, 0.2, 5),
   };
   if (query.has("span")) params.span = num("span", 1, 0.05, 20);
+  // lighting: "studio" (default) or "game" (the inspect view's own lights); gain: its direct and room gains (calibration)
+  const lighting = query.get("lighting");
+  if (lighting && lighting !== "studio" && lighting !== "game") throw new RangeError("lighting must be studio or game");
+  if (lighting) params.lighting = lighting;
+  if (query.has("gain")) {
+    const g = query.get("gain").split(",").map(Number);
+    if (g.length !== 2 || g.some(v => !(v >= 0 && v <= 100))) throw new RangeError("gain must be direct,room (0..100)");
+    params.gain = g;
+  }
   // debug view: 1 albedo, 2 roughness, 3 metalness, 4 normals, 5 invalid colors: NaN red, negative green (for checking a port)
   if (query.has("debug")) params.debug = Math.round(num("debug", 0, 0, 5));
   // the "equipped" view: an agent holding the item (agent=item_<defindex>), in a pose (poses/index.json)
@@ -180,6 +204,61 @@ async function assetsVersion() {
     return String((await stat(join(ASSETS_DIR, "index.json"))).mtimeMs);
   } catch {
     return "none";
+  }
+}
+
+// -- pattern sheets (every seed of a skin) ----------------------------------------------------
+
+const PATTERNS_DIR = join(CACHE_DIR, "patterns");
+const PATTERN_YAWS = [0, 180];
+const patternJobs = new Map();  // key -> promise of the job
+
+async function handlePatterns(req, res, query, pool) {
+  const weapon = query.get("weapon") ?? "", paint = query.get("paint") ?? "";
+  if (!/^[a-z0-9_]+$/.test(weapon) || !/^[a-z0-9_]+$/.test(paint)) throw new RangeError("weapon and paint are required");
+  const wear = query.has("wear") ? Number(query.get("wear")) : 0.01;
+  if (!(wear >= 0 && wear <= 1)) throw new RangeError("wear must be within 0..1");
+  const key = createHash("sha1").update(JSON.stringify({ weapon, paint, wear, v: 3 }) + (await assetsVersion())).digest("hex").slice(0, 20);
+  const dir = join(PATTERNS_DIR, key);
+  try {
+    return send(res, 200, await readFile(join(dir, "patterns.json")), "application/json", { "X-Cache": "hit" });
+  } catch { /* not made yet */ }
+  if (!patternJobs.has(key)) {
+    if (!allow(req.socket.remoteAddress)) return send(res, 429, JSON.stringify({ error: "rate limited, retry later" }), "application/json", { "Retry-After": "10" });
+    const job = makePatterns(pool, dir, key, { weapon, paint, wear })
+      .catch(e => console.error("patterns failed:", weapon, paint, e.message))
+      .finally(() => patternJobs.delete(key));
+    patternJobs.set(key, job);
+  }
+  send(res, 202, JSON.stringify({ status: "pending" }), "application/json", { "Retry-After": "15" });
+}
+
+async function makePatterns(pool, dir, key, item) {
+  const started = Date.now();
+  const result = await pool.run(page => page.evaluate(p => window.renderPatterns(p), { ...item, yaws: PATTERN_YAWS }));
+  await mkdir(dir, { recursive: true });
+  const sides = [];
+  for (let i = 0; i < PATTERN_YAWS.length; i++) {
+    const sheets = [];
+    for (let n = 0; n < result.sheets[i].length; n++) {
+      const name = `${PATTERN_YAWS[i]}-${n}.webp`;
+      await writeFile(join(dir, name), Buffer.from(result.sheets[i][n], "base64"));
+      sheets.push(`/v1/patterns/${key}/${name}`);
+    }
+    sides.push({ yaw: PATTERN_YAWS[i], sheets });
+  }
+  const meta = { ...item, cols: result.cols, tile: result.tile, perSheet: result.perSheet, sides, seeds: result.seeds };
+  await writeFile(join(dir, "patterns.json"), JSON.stringify(meta));
+  console.log(`patterns ${item.weapon} ${item.paint}: ${result.seeds.length} seeds in ${Math.round((Date.now() - started) / 1000)} s`);
+}
+
+async function servePatternFile(res, path) {
+  const m = path.match(/^\/v1\/patterns\/([0-9a-f]{20})\/(\d{1,3}-\d{1,3}\.webp)$/);
+  if (!m) return send(res, 404, "not found", "text/plain");
+  try {
+    send(res, 200, await readFile(join(PATTERNS_DIR, m[1], m[2])), "image/webp", { "Cache-Control": "public, max-age=31536000, immutable" });
+  } catch {
+    send(res, 404, "not found", "text/plain");
   }
 }
 
@@ -254,6 +333,8 @@ async function main() {
     const url = new URL(req.url, "http://localhost");
     try {
       if (url.pathname === "/v1/shot") return await handleShot(req, res, url.searchParams, pool);
+      if (url.pathname === "/v1/patterns") return await handlePatterns(req, res, url.searchParams, pool);
+      if (url.pathname.startsWith("/v1/patterns/")) return await servePatternFile(res, url.pathname);
       if (url.pathname === "/v1/health") return send(res, 200, JSON.stringify({ ok: true, pages: pool.count }), "application/json");
       if (url.pathname === "/" || url.pathname === "/index.html") return send(res, 302, "", "text/plain", { Location: "/preview/" });
       return await serveStatic(req, res, url.pathname);

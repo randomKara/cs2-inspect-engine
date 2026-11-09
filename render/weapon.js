@@ -122,7 +122,9 @@ uniform int uLayout;           // 0: weapon paint composites, 1: csgo_character 
                                // 4: csgo_vertexlitgeneric / csgo_complex (cases, coins, pins, music kits)
 uniform vec2 uMetal;           // layout 4: x 1 if a metalness texture is bound, else y is the metalness
 uniform bool uDecal;           // F_DECAL_TEXTURE: g_tDecal blended over the color, on the second UVs
-uniform sampler2D tDecal;
+uniform sampler2D tDecal;      // also csgo_weapon's detail texture (never on the same part as a decal)
+uniform vec4 uDetail;          // csgo_weapon detail: blend factor, masked by the tint mask (0/1), mode (0 multiply, 1 replace), on (0/1)
+uniform vec4 uDetailXform[2];  // its texture coordinates: rows (a, b, 0, tx), (c, d, 0, ty) of core/transform.js
 uniform vec4 uRoughMetal;      // layout 2: roughness contrast and brightness, metalness remap range
 uniform sampler2D tSelfIllum;  // csgo_weapon self-illumination mask (r)
 uniform float uSelfIllum;      // its brightness (0 = off)
@@ -393,6 +395,12 @@ void main() {
   }
   vec3 albedo = albedoTexel.rgb * uColorTint;
   if (uAdjust) albedo = adjustColor(albedo, texture(tTintMask, vUv).r);
+  if (uDetail.w > 0.5) {  // the game's csgo_weapon detail (a charm's art, placed by its pattern)
+    vec2 duv = vec2(dot(vUv, uDetailXform[0].xy) + uDetailXform[0].w, dot(vUv, uDetailXform[1].xy) + uDetailXform[1].w);
+    vec3 d = texture(tDecal, duv).rgb;
+    float k = uDetail.x * (uDetail.y > 0.5 ? texture(tTintMask, vUv).r : 1.0);
+    albedo = mix(albedo, uDetail.z > 0.5 ? d : albedo * d, k);
+  }
   vec4 rm = texture(tRoughMetal, vUv);
   if (uRoughMetalSrgb) rm.rgb = linearToSrgb(rm.rgb);
   vec3 encodedNormal = texture(tNormal, vUv).rgb;
@@ -910,12 +918,12 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uEnvHorizon, env.horizon);
     setUniform(gl, uniforms.uEnvGround, env.ground);
     setUniform(gl, uniforms.uEnvStrip, env.strip);
-    setUniform(gl, uniforms.uEnvDiffuse, env.diffuse);
+    setUniform(gl, uniforms.uEnvDiffuse, env.diffuse * (this.envDiffuseScale ?? 1));
     if (uniforms.uLightDiffuse) setUniform(gl, uniforms.uLightDiffuse, this.lightDiffuse ?? 1);
     if (uniforms.uEnvSpecular) setUniform(gl, uniforms.uEnvSpecular, this.envSpecular ?? 1);
     const axes = [];
     const lights = [];
-    for (const { axis, light } of STUDIO_RIG) {
+    for (const { axis, light } of this.rig ?? STUDIO_RIG) {  // the game's lights (game-lights.js) or the studio's
       const world = [0, 1, 2].map(i => right[i] * axis[0] + up[i] * axis[1] + forward[i] * axis[2]);
       const len = Math.hypot(...world);
       axes.push(...world.map(c => c / len));
@@ -980,9 +988,12 @@ export class WeaponRenderer {
       }
       setUniform(gl, uniforms.uMetal, part.metal ?? [1, 0]);
       setUniform(gl, uniforms.uDecal, Boolean(part.textures.decal));
-      if (part.textures.decal) {
+      const detail = part.textures.detail && part.adjustments?.detail;
+      if (uniforms.uDetail) setUniform(gl, uniforms.uDetail, detail ? [detail.blend, detail.mask, detail.mode, 1] : [0, 0, 0, 0]);
+      if (detail) gl.uniform4fv(uniforms["uDetailXform[0]"]?.location ?? uniforms.uDetailXform.location, detail.xform);
+      if (part.textures.decal || detail) {
         gl.activeTexture(gl.TEXTURE15);
-        gl.bindTexture(gl.TEXTURE_2D, part.textures.decal);
+        gl.bindTexture(gl.TEXTURE_2D, part.textures.decal ?? part.textures.detail);
         gl.bindSampler(15, part.sampler);
       }
       setUniform(gl, uniforms.uSelfIllum, part.selfIllum ?? 0);

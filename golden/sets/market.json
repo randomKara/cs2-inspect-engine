@@ -1,0 +1,639 @@
+[
+ {
+  "id": "charm-Charm_Eye_of_Ball",
+  "group": "charm",
+  "name": "Charm | Eye of Ball",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010CE8C80A8AE0118CB0A20002805300468AE017017A201080800104C509D9705F29A3859",
+  "weapon": "kc_db_occult"
+ },
+ {
+  "id": "charm-Charm_Pin_atita",
+  "group": "charm",
+  "name": "Charm | Piñatita",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B1B183A8AE0118CB0A20002805300468537017A201080800103350DCBC0387CAEBC0",
+  "weapon": "kc_missinglink_pinata"
+ },
+ {
+  "id": "charm-Charm_Big_Kev",
+  "group": "charm",
+  "name": "Charm | Big Kev",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010AD8098AAAC0118CB0A20002803300468B0027017A201070800100850A3677B16EF78",
+  "weapon": "kc_missinglink_kev"
+ },
+ {
+  "id": "charm-Charm_Lil_Boo",
+  "group": "charm",
+  "name": "Charm | Lil' Boo",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108FECAA83AF0118CB0A20002806300468838080800C7017A201080800103B50DADA0553211100",
+  "weapon": "kc_missinglink_muteghost"
+ },
+ {
+  "id": "charm-Charm_Diner_Dog",
+  "group": "charm",
+  "name": "Charm | Diner Dog",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B1F3D7A5970118CB0A200028053004680E7017A201080800100D50ED83050F5D36F0",
+  "weapon": "kc_missinglink_sam_shape"
+ },
+ {
+  "id": "charm-Charm_Lil_Ferno",
+  "group": "charm",
+  "name": "Charm | Lil' Ferno",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010E5CC93A7AE0118CB0A200028063004689D027017A20108080010505085F902CF510003",
+  "weapon": "kc_db_incendiary"
+ },
+ {
+  "id": "gloves-Bloodhound_Gloves_Snakebite_Factory_New",
+  "group": "gloves",
+  "name": "★ Bloodhound Gloves | Snakebite (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010F3E8ACFFBD0118A32720974E2806300338E7FFB4EC0340AD02685370088A8483B1",
+  "weapon": "studded_bloodhound_gloves"
+ },
+ {
+  "id": "gloves-Broken_Fang_Gloves_Yellow_banded_Minimal_Wear",
+  "group": "gloves",
+  "name": "★ Broken Fang Gloves | Yellow-banded (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010CEE6ACB0A40118F52420E64E2806300338BEB9F6EF0340D305684670085A2E2F8E",
+  "weapon": "studded_brokenfang_gloves"
+ },
+ {
+  "id": "gloves-Driver_Gloves_Rezan_the_Red_Factory_New",
+  "group": "gloves",
+  "name": "★ Driver Gloves | Rezan the Red (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010DCA49F84A80118A72720D54E2806300338D2DE93EC0340B60268838080800C7008212E4385",
+  "weapon": "slick_gloves"
+ },
+ {
+  "id": "gloves-Hand_Wraps_Cobalt_Skulls_Well_Worn",
+  "group": "gloves",
+  "name": "★ Hand Wraps | Cobalt Skulls (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A1F5D690A30118A82720C54E280630033888FABFF603401468838080800C700881E3CA60",
+  "weapon": "leather_handwraps"
+ },
+ {
+  "id": "gloves-Hydra_Gloves_Case_Hardened_Factory_New",
+  "group": "gloves",
+  "name": "★ Hydra Gloves | Case Hardened (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B787C7B3BC0118AB2720CC4E2806300338B983BDEC0340990568838080800C7008420B03FB",
+  "weapon": "studded_hydra_gloves"
+ },
+ {
+  "id": "gloves-Moto_Gloves_Smoke_Out_Factory_New",
+  "group": "gloves",
+  "name": "★ Moto Gloves | Smoke Out (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A1F885BF970118A92720DE4E280630033891A692EC0340A801682970083A7316A5",
+  "weapon": "motorcycle_gloves"
+ },
+ {
+  "id": "gloves-Specialist_Gloves_Pillow_Punchers_Factory_New",
+  "group": "gloves",
+  "name": "★ Specialist Gloves | Pillow Punchers (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000109A9AE7B7C70118AA27209E0B2806300338E5DBAEEC0340A90168077004259A3EF7",
+  "weapon": "specialist_gloves"
+ },
+ {
+  "id": "gloves-Sport_Gloves_Superconductor_Factory_New",
+  "group": "gloves",
+  "name": "★ Sport Gloves | Superconductor (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010D6ABD099AC0118A62720A24E2806300338E1FDE9EB03409C0268800270087B86D4DE",
+  "weapon": "sporty_gloves"
+ },
+ {
+  "id": "knife-Shadow_Daggers_Case_Hardened_Field_Tested",
+  "group": "knife",
+  "name": "★ Shadow Daggers | Case Hardened (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010FBFED5C18E01188404202C2806300338AEE4ABF5034096016828700825363340",
+  "weapon": "weapon_knife_push"
+ },
+ {
+  "id": "knife-Survival_Knife_Doppler_Minimal_Wear",
+  "group": "knife",
+  "name": "★ Survival Knife | Doppler (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010F7D7C7F4A20118860420A20328063003389292C2EC0340FC06683170081ACDC30B",
+  "weapon": "weapon_knife_canis"
+ },
+ {
+  "id": "knife-Talon_Knife_Fade_Minimal_Wear",
+  "group": "knife",
+  "name": "★ Talon Knife | Fade (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001095FDA689AF01188B0420262806300338E5B2C5EC03409E016893027008B3EE596E",
+  "weapon": "weapon_knife_widowmaker"
+ },
+ {
+  "id": "knife-Gut_Knife_Lore_Minimal_Wear",
+  "group": "knife",
+  "name": "★ Gut Knife | Lore (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010878BEEA09D0118FA0320B0042806300338CD80EEEC0340B405682A7008B21CF676",
+  "weapon": "weapon_knife_gut"
+ },
+ {
+  "id": "knife-Nomad_Knife_Marble_Fade_Factory_New",
+  "group": "knife",
+  "name": "★ Nomad Knife | Marble Fade (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010C4A59F9BA001188904209D032806300338A2FED0E10340920668D201700863B3AF00",
+  "weapon": "weapon_knife_outdoor"
+ },
+ {
+  "id": "knife-Huntsman_Knife_Night_Battle_Scarred",
+  "group": "knife",
+  "name": "★ Huntsman Knife | Night (Battle-Scarred)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010F0D68C96AD0118FD0320282806300338A6B6E0F70340840768838080800C70085D75B560",
+  "weapon": "weapon_knife_tactical"
+ },
+ {
+  "id": "knife-Bowie_Knife_Urban_Masked_Battle_Scarred",
+  "group": "knife",
+  "name": "★ Bowie Knife | Urban Masked (Battle-Scarred)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A0C3CC87A501188204208F012806300338A989C5F90340C305681E700841B7F046",
+  "weapon": "weapon_knife_survival_bowie"
+ },
+ {
+  "id": "knife-Classic_Knife_Slaughter_Factory_New",
+  "group": "knife",
+  "name": "★ Classic Knife | Slaughter (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010DAE690E58B0118F703203B2806300338C0F2FCEB0340B3076803700884F4DEA8",
+  "weapon": "weapon_knife_css"
+ },
+ {
+  "id": "knife-Ursus_Knife_Tiger_Tooth_Minimal_Wear",
+  "group": "knife",
+  "name": "★ Ursus Knife | Tiger Tooth (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A1AED79C6D188704209903280630033889DEC5EC0340CF05681A700804D81060",
+  "weapon": "weapon_knife_ursus"
+ },
+ {
+  "id": "knife-Flip_Knife_Crimson_Web_Well_Worn",
+  "group": "knife",
+  "name": "★ Flip Knife | Crimson Web (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010FBA4C2AEBA0118F903200C280630033899E091F60340C905681E7008A0443DD0",
+  "weapon": "weapon_knife_flip"
+ },
+ {
+  "id": "onweapon-AWP_Gungnir_Minimal_Wear",
+  "group": "onweapon",
+  "name": "AWP | Gungnir (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001092D3D4FF70180920F4052806300438BBF2CEED0340B1066205080310F21168EF01700491B9DD5C",
+  "weapon": "weapon_awp"
+ },
+ {
+  "id": "onweapon-StatTrakTM_FAMAS_Roll_Cage_Field_Tested",
+  "group": "onweapon",
+  "name": "StatTrak™ FAMAS | Roll Cage (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010FCEB9692B001180A20DC042806300938D7BCA0F403403048005000620F080510A8343D78529E3D4520DA783C6205080410C42968838080800C70089FD5826A",
+  "weapon": "weapon_famas"
+ },
+ {
+  "id": "onweapon-AK_47_Black_Laminate_Field_Tested",
+  "group": "onweapon",
+  "name": "AK-47 | Black Laminate (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108BC7AFA29F01180720AC012803300438D6BDEFF50340FD0362050802109A1268800270178C983900",
+  "weapon": "weapon_ak47"
+ },
+ {
+  "id": "onweapon-Desert_Eagle_Hypnotic_Factory_New",
+  "group": "onweapon",
+  "name": "Desert Eagle | Hypnotic (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000109B9F8C97581801203D2805300438C282B8E80340D30462040803104A68757008DB2C3E80",
+  "weapon": "weapon_deagle"
+ },
+ {
+  "id": "onweapon-R8_Revolver_Llama_Cannon_Factory_New",
+  "group": "onweapon",
+  "name": "R8 Revolver | Llama Cannon (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A7E582D69101184020AB052805300438B983B8EA0340ED06620A080410C62E1D6FD67F3F681B70086E75DAD0",
+  "weapon": "weapon_revolver"
+ },
+ {
+  "id": "onweapon-StatTrakTM_AK_47_Frontside_Misty_Well_Worn",
+  "group": "onweapon",
+  "name": "StatTrak™ AK-47 | Frontside Misty (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010D1F7A6CEA601180720EA032805300938BBDA98F60340BD06480050006205080010DF016205080110DE016205080210E5016205080310E201620F080310C9013D80CB20BB4580F024BB68840270044D84825C",
+  "weapon": "weapon_ak47"
+ },
+ {
+  "id": "patch-Patch_Metal_Silver_Demon",
+  "group": "patch",
+  "name": "Patch | Metal Silver Demon",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010001881242000280530046205080010EB2368007017BD8C43A7",
+  "weapon": "@card"
+ },
+ {
+  "id": "patch-Patch_Shattered_Web",
+  "group": "patch",
+  "name": "Patch | Shattered Web",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010001881242000280330046205080010D92368007008CE0F5ACC",
+  "weapon": "@card"
+ },
+ {
+  "id": "patch-Patch_Sunset_Wave",
+  "group": "patch",
+  "name": "Patch | Sunset Wave",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010001881242000280430046205080010D22668007017E511257E",
+  "weapon": "@card"
+ },
+ {
+  "id": "stattrak-StatTrakTM_M4A1_S_Liquidation_Minimal_Wear",
+  "group": "stattrak",
+  "name": "StatTrak™ M4A1-S | Liquidation (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000109E93FBEEAC01183C20BC0A2804300938ECD39EF00340C401480050970168517008EB5A8742",
+  "weapon": "weapon_m4a1_silencer"
+ },
+ {
+  "id": "stattrak-StatTrakTM_Five_SeveN_Fairy_Tale_Factory_New",
+  "group": "stattrak",
+  "name": "StatTrak™ Five-SeveN | Fairy Tale (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010AD969DE24B180320D3072805300938E9BD98E50340C001480050AC046880027008BDB1F9C8",
+  "weapon": "weapon_fiveseven"
+ },
+ {
+  "id": "stattrak-StatTrakTM_MP9_Black_Sand_Battle_Scarred",
+  "group": "stattrak",
+  "name": "StatTrak™ MP9 | Black Sand (Battle-Scarred)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010FCB7D59969182220B9052803300938C4AAA6F90340970748005000680170089EAF2607",
+  "weapon": "weapon_mp9"
+ },
+ {
+  "id": "stattrak-StatTrakTM_MP7_Amberline_Field_Tested",
+  "group": "stattrak",
+  "name": "StatTrak™ MP7 | Amberline (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108C87C9C5BB011821209C0B280430093891BABFF50340E10348005000684270082C1196C0",
+  "weapon": "weapon_mp7"
+ },
+ {
+  "id": "sticker-Sticker_FlameZ_Champion_Budapest_2025",
+  "group": "sticker",
+  "name": "Sticker | FlameZ (Champion) | Budapest 2025",
+  "link": "steam://run/730//+csgo_econ_action_preview%209F8F9F872696BF9FB79CAF9BFD9A979F8F25CFF79FEF974E928336",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_FlameZ_Champion_Budapest_2025",
+  "group": "sticker",
+  "name": "Sticker | FlameZ (Champion) | Budapest 2025",
+  "link": "steam://run/730//+csgo_econ_action_preview%209F8F9F872696BF9FB79CAF9BFD9A979F8F25CFF79FEF974E928336",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_sk0R_Embroidered_Budapest_2025",
+  "group": "sticker",
+  "name": "Sticker | sk0R (Embroidered) | Budapest 2025",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B90920002804300462050800108750680070082C4FF964",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_sk0R_Embroidered_Budapest_2025",
+  "group": "sticker",
+  "name": "Sticker | sk0R (Embroidered) | Budapest 2025",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B90920002804300462050800108750680070082C4FF964",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_PGL_Foil_Stockholm_2021",
+  "group": "sticker",
+  "name": "Sticker | PGL (Foil) | Stockholm 2021",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280530046205080010BC2768007008A1D3BC59",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_PGL_Foil_Stockholm_2021",
+  "group": "sticker",
+  "name": "Sticker | PGL (Foil) | Stockholm 2021",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280530046205080010BC2768007008A1D3BC59",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_sh1ro_Glitter_Copenhagen_2024",
+  "group": "sticker",
+  "name": "Sticker | sh1ro (Glitter) | Copenhagen 2024",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280430046205080010B03A6800700821E5D81B",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Fluxo_Glitter_Paris_2023",
+  "group": "sticker",
+  "name": "Sticker | Fluxo (Glitter) | Paris 2023",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280430046205080010A93468007008F75018BD",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Heavygod_Gold_Budapest_2025",
+  "group": "sticker",
+  "name": "Sticker | Heavygod (Gold) | Budapest 2025",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280630046205080010B14C6800700867A5F17E",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Heavygod_Gold_Budapest_2025",
+  "group": "sticker",
+  "name": "Sticker | Heavygod (Gold) | Budapest 2025",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280630046205080010B14C6800700867A5F17E",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_sh1ro_Holo_Cologne_2026",
+  "group": "sticker",
+  "name": "Sticker | sh1ro (Holo) | Cologne 2026",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280530046205080010E85368007002BEDA23C9",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Complexity_Gaming_Holo_Copenhagen_2024",
+  "group": "sticker",
+  "name": "Sticker | Complexity Gaming (Holo) | Copenhagen 2024",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010F3D2A7AC940118B9092000280530046205080010F4386885017008FA849B1A",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Pepper_Gauge_Lenticular",
+  "group": "sticker",
+  "name": "Sticker | Pepper Gauge (Lenticular)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280630046205080010E4506800701797C40700",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Pepper_Gauge_Lenticular",
+  "group": "sticker",
+  "name": "Sticker | Pepper Gauge (Lenticular)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280630046205080010E4506800701797C40700",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_s1zzi_Gold_Ranked_Cologne_2026",
+  "group": "sticker",
+  "name": "Sticker | s1zzi (Gold, Ranked) | Cologne 2026",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280630046205080010C75A680070025B1EB4DE",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_Natus_Vincere_Holo_Ranked_Cologne_2026",
+  "group": "sticker",
+  "name": "Sticker | Natus Vincere (Holo, Ranked) | Cologne 2026",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280530046205080010E757680070026A787EBA",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_arT_Katowice_2019",
+  "group": "sticker",
+  "name": "Sticker | arT | Katowice 2019",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280330046205080010FF1C680070088E27CC38",
+  "weapon": "@card"
+ },
+ {
+  "id": "sticker-Sticker_arT_Katowice_2019",
+  "group": "sticker",
+  "name": "Sticker | arT | Katowice 2019",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018B9092000280330046205080010FF1C680070088E27CC38",
+  "weapon": "@card"
+ },
+ {
+  "id": "weapon-AK_47_The_Oligarch_Field_Tested",
+  "group": "weapon",
+  "name": "AK-47 | The Oligarch (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001099FDDCF0AC01180720C80A2806300438AA80C4F403408107689F017008BDB12343",
+  "weapon": "weapon_ak47"
+ },
+ {
+  "id": "weapon-AUG_Chameleon_Well_Worn",
+  "group": "weapon",
+  "name": "AUG | Chameleon (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010EEDC9AD8B0011808209802280630043882A08BF70340F001681D70088B5D7068",
+  "weapon": "weapon_aug"
+ },
+ {
+  "id": "weapon-AWP_Black_Box_Field_Tested",
+  "group": "weapon",
+  "name": "AWP | Black Box (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108688D0C2C401180920BB0B2804300438E4A4F8F50340B30768A90270176AD2E309",
+  "weapon": "weapon_awp"
+ },
+ {
+  "id": "weapon-CZ75_Auto_Jungle_Dashed_Minimal_Wear",
+  "group": "weapon",
+  "name": "CZ75-Auto | Jungle Dashed (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108AA881B45D183F2093012801300438FBCAB2ED0340E20168017017FC64DA81",
+  "weapon": "weapon_cz75a"
+ },
+ {
+  "id": "weapon-Desert_Eagle_Bronze_Deco_Field_Tested",
+  "group": "weapon",
+  "name": "Desert Eagle | Bronze Deco (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010DB879FF66C180120A9032803300438A7F684F2034079687B70080E4A6DDA",
+  "weapon": "weapon_deagle"
+ },
+ {
+  "id": "weapon-Dual_Berettas_Black_Limba_Well_Worn",
+  "group": "weapon",
+  "name": "Dual Berettas | Black Limba (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001093EFCAF043180220BE0128033004388ED5D4F603409B0768367008DEE14589",
+  "weapon": "weapon_elite"
+ },
+ {
+  "id": "weapon-FAMAS_Meow_36_Field_Tested",
+  "group": "weapon",
+  "name": "FAMAS | Meow 36 (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B58BABBC9101180A20FA082803300438AADFCCF30340F40668027008FC9ED3E8",
+  "weapon": "weapon_famas"
+ },
+ {
+  "id": "weapon-Five_SeveN_Crimson_Blossom_Factory_New",
+  "group": "weapon",
+  "name": "Five-SeveN | Crimson Blossom (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010BAB682919C01180320D905280330043888E98DDD03409C0668247004A201170800101C3D56F1C54045F877003F4D4C4CC54050FB8C066485580C",
+  "weapon": "weapon_fiveseven"
+ },
+ {
+  "id": "weapon-G3SG1_Black_Sand_Well_Worn",
+  "group": "weapon",
+  "name": "G3SG1 | Black Sand (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010D7D7F4CE55180B20FB062803300438D0C7F1F60340CF056881027008115C4094",
+  "weapon": "weapon_g3sg1"
+ },
+ {
+  "id": "weapon-Galil_AR_VariCamo_Battle_Scarred",
+  "group": "weapon",
+  "name": "Galil AR | VariCamo (Battle-Scarred)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108FE691A09A01180D20EB012802300438B08DB8F803403B68407018F1E29747",
+  "weapon": "weapon_galilar"
+ },
+ {
+  "id": "weapon-Glock_18_Block_18_Minimal_Wear",
+  "group": "weapon",
+  "name": "Glock-18 | Block-18 (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010CACBEAD297011804208F092804300438D5D2F5EF03402F68127008E4D54596",
+  "weapon": "weapon_glock"
+ },
+ {
+  "id": "weapon-M249_Downtown_Minimal_Wear",
+  "group": "weapon",
+  "name": "M249 | Downtown (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010F4ADB68472180E20FC08280430043895DDB6F003406468237008A8A9C822",
+  "weapon": "weapon_m249"
+ },
+ {
+  "id": "weapon-M4A1_S_Fatal_Glitch_Minimal_Wear",
+  "group": "weapon",
+  "name": "M4A1-S | Fatal Glitch (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010FABFF7BEC401183C20C40B280530043891A4CEED0340B402682570179DC84380",
+  "weapon": "weapon_m4a1_silencer"
+ },
+ {
+  "id": "weapon-M4A4_Dark_Operative_Well_Worn",
+  "group": "weapon",
+  "name": "M4A4 | Dark Operative (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001089E9ABBCC401181020A60B28033004388BC1E0F60340E50768830270172E7524FA",
+  "weapon": "weapon_m4a1"
+ },
+ {
+  "id": "weapon-MAC_10_Allure_Well_Worn",
+  "group": "weapon",
+  "name": "MAC-10 | Allure (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A9A687AD9401181120C5072804300438E3C290F703408905688F017008BBCF4B18",
+  "weapon": "weapon_mac10"
+ },
+ {
+  "id": "weapon-MAG_7_Insomnia_Minimal_Wear",
+  "group": "weapon",
+  "name": "MAG-7 | Insomnia (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001096F1EBDC8701181B20C4092803300438DF8D95F003407A6888027008276DF44C",
+  "weapon": "weapon_mag7"
+ },
+ {
+  "id": "weapon-MP5_SD_Autumn_Twilly_Well_Worn",
+  "group": "weapon",
+  "name": "MP5-SD | Autumn Twilly (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010DBE8FEAE5B181720A5082804300438A2DBCBF603408906688E027017D44D5980",
+  "weapon": "weapon_mp5sd"
+ },
+ {
+  "id": "weapon-MP7_Ocean_Foam_Minimal_Wear",
+  "group": "weapon",
+  "name": "MP7 | Ocean Foam (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B4D480CCB801182120D5012804300438ADB5E4EC0340B904685970085921629C",
+  "weapon": "weapon_mp7"
+ },
+ {
+  "id": "weapon-MP9_Arctic_Tri_Tone_Factory_New",
+  "group": "weapon",
+  "name": "MP9 | Arctic Tri-Tone (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001095E0B4939C01182220CB022804300438BAB9F6EB0340F203685F701742BB38FC",
+  "weapon": "weapon_mp9"
+ },
+ {
+  "id": "weapon-Negev_Power_Loader_Minimal_Wear",
+  "group": "weapon",
+  "name": "Negev | Power Loader (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001082ED8EED9801181C2082042804300438BE8CD3F00340AF06682E70080BA22614",
+  "weapon": "weapon_negev"
+ },
+ {
+  "id": "weapon-Nova_Morning_Sun_Field_Tested",
+  "group": "weapon",
+  "name": "Nova | Morning Sun (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010CDAFF6C4C401182320C20B2802300438C480C8F30340800568137017221D0680",
+  "weapon": "weapon_nova"
+ },
+ {
+  "id": "weapon-P2000_Wicked_Sick_Battle_Scarred",
+  "group": "weapon",
+  "name": "P2000 | Wicked Sick (Battle-Scarred)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010BD9DC3A56D182020C8092805300438B8ABC5FA0340AF026830700866750748",
+  "weapon": "weapon_hkp2000"
+ },
+ {
+  "id": "weapon-P250_Contaminant_Field_Tested",
+  "group": "weapon",
+  "name": "P250 | Contaminant (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010D1A9BBB04D182420D6072803300438C8FFCAF40340A70768147008A9A5F6A8",
+  "weapon": "weapon_p250"
+ },
+ {
+  "id": "weapon-P90_Mustard_Gas_Factory_New",
+  "group": "weapon",
+  "name": "P90 | Mustard Gas (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010D8E580C7A0011813208B0A280230043891A096E80340880768838080800C7018FF3FA440",
+  "weapon": "weapon_p90"
+ },
+ {
+  "id": "weapon-PP_Bizon_Anolis_Factory_New",
+  "group": "weapon",
+  "name": "PP-Bizon | Anolis (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A2B0D2A15C181A20BD062801300438E088B5EC03409C03687970179DC411B8",
+  "weapon": "weapon_bizon"
+ },
+ {
+  "id": "weapon-R8_Revolver_Banana_Cannon_Factory_New",
+  "group": "weapon",
+  "name": "R8 Revolver | Banana Cannon (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B9C4CB896E184020D00928043004389D84F7EB0340DD0368DE01700408290E94",
+  "weapon": "weapon_revolver"
+ },
+ {
+  "id": "weapon-SCAR_20_Wild_Berry_Minimal_Wear",
+  "group": "weapon",
+  "name": "SCAR-20 | Wild Berry (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010C4EC95B19401182620F3062803300438D9F4C7F00340A40768237004BD0AA354",
+  "weapon": "weapon_scar20"
+ },
+ {
+  "id": "weapon-SG_553_Anodized_Navy_Factory_New",
+  "group": "weapon",
+  "name": "SG 553 | Anodized Navy (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A2EE95E06D1827201C2803300438D988A5E70340B00268017004A4D677A0",
+  "weapon": "weapon_sg556"
+ },
+ {
+  "id": "weapon-SSG_08_Rapid_Transit_Battle_Scarred",
+  "group": "weapon",
+  "name": "SSG 08 | Rapid Transit (Battle-Scarred)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001086CEDACD990118282080012804300438EA82CAF70340B102683670085221F1F8",
+  "weapon": "weapon_ssg08"
+ },
+ {
+  "id": "weapon-Sawed_Off_Sage_Spray_Minimal_Wear",
+  "group": "weapon",
+  "name": "Sawed-Off | Sage Spray (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010BBBBBCF08A01181D20772801300438B8B09BF003400A683D7017DC4C22A4",
+  "weapon": "weapon_sawedoff"
+ },
+ {
+  "id": "weapon-Sticker_Slab_PTFO_Holo",
+  "group": "weapon",
+  "name": "Sticker Slab | PTFO (Holo)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000100018CB0A20002804300868007000A201070800102560B226C490AE90",
+  "weapon": "kc_sticker_display_case"
+ },
+ {
+  "id": "weapon-Tec_9_Cut_Out_Well_Worn",
+  "group": "weapon",
+  "name": "Tec-9 | Cut Out (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010A4DEF7AF9701181E209F052803300438FBA587F7034088016882027008CA74DB08",
+  "weapon": "weapon_tec9"
+ },
+ {
+  "id": "weapon-UMP_45_Corporal_Factory_New",
+  "group": "weapon",
+  "name": "UMP-45 | Corporal (Factory New)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%20001080D4A0C8A101181820990228033004388D80BAEB0340C006681470086A53C29C",
+  "weapon": "weapon_ump45"
+ },
+ {
+  "id": "weapon-USP_S_Spiral_Glitch_Field_Tested",
+  "group": "weapon",
+  "name": "USP-S | Spiral Glitch (Field-Tested)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%2000108EB5EABDC401183D20AB0B2805300438CBA190F10340C70168A4017017BE968703",
+  "weapon": "weapon_usp_silencer"
+ },
+ {
+  "id": "weapon-XM1014_XoooM_Well_Worn",
+  "group": "weapon",
+  "name": "XM1014 | XoooM (Well-Worn)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010CE9D87A9B701181920E50A28023004388F81D8F60340B307680E7018E9D07774",
+  "weapon": "weapon_xm1014"
+ },
+ {
+  "id": "weapon-Zeus_x27_Olympus_Minimal_Wear",
+  "group": "weapon",
+  "name": "Zeus x27 | Olympus (Minimal Wear)",
+  "link": "steam://run/730/en/+csgo_econ_action_preview%200010B4B690AF9701181F2094092805300438F89C8EEF03406F6839700872671C27",
+  "weapon": "weapon_taser"
+ }
+]
