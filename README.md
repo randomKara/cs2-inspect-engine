@@ -96,7 +96,11 @@ worn by an agent in the equipped view, the Dual Berettas held, and the exact in-
 
 ## Legal
 
-The code in this repository is released under the [MIT license](LICENSE).
+The code in this repository is source-available under the [MIT license with the Commons
+Clause](LICENSE): use it, change it and ship it in anything that your users can access free of
+charge (advertising or donations are fine). Selling it, or selling access to a product or service
+built on it, is not allowed without the author's permission. Versions published before this
+change (up to commit d651295) remain under the plain MIT license.
 
 The assets are not. Meshes, textures and shaders are Valve's work, extracted from your own
 copy of the game by the pipeline; they are never committed here (`assets/` and `work/` are

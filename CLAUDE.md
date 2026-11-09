@@ -6,7 +6,7 @@ Guidance for agents working in this repository. Read README.md and docs/ first.
 
 - **Never commit game files or anything derived from them**: `assets/`, `work/`, decompiled
   shaders, golden images. They are rebuilt by `pipeline/`. Code and docs only.
-- English everywhere (code, comments, docs, UI). MIT license.
+- English everywhere (code, comments, docs, UI). License: MIT + Commons Clause (free products only, see LICENSE).
 - No runtime dependency and no build step for `core/`, `render/`, `viewer/`: plain ES modules
   that a browser loads as they are. `shot/` depends on `playwright-core` only.
 - Keep speed first: a seed or wear change must not download or compile anything.
