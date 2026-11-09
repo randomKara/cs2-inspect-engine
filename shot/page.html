@@ -54,8 +54,8 @@
     engine.renderer.backdrop = params.backdrop ? backgroundColors(params.backdrop) : a > 0 ? [[r, g, b], [r, g, b], [r, g, b]].map(c => c.map(v => v / a)) : null;
     await engine.setEnvironment(params.scene ?? null);  // a game scene: drawn behind the item, lights it
     engine.renderer.debug = params.debug ?? 0;
-    engine.lighting = params.lighting ?? "studio";
-    engine.gameGain = params.gain ?? engine.defaultGameGain;
+    engine.lighting = params.lighting ?? "auto";
+    engine.gameGain = params.gain ?? null;
     engine.setView(params);
     engine.render();
     // A context lost during the render leaves a blank canvas: fail (the service retries on a new

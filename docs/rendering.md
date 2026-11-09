@@ -157,6 +157,25 @@ highlights with deep metallic colors, which the sharp rig keeps.
 | Unbounded roll variables consume draws | consistent with community data; to confirm with golden shots |
 | `g_flUvScale1` (vertex shader) vs `g_flWeaponLength1 / 36` (pixel shader) | checked against CS2 captures |
 
+## The game's lights and scenes
+
+Lighting (`lighting` of `/v1/shot`, `engine.lighting`): "studio" is the hand-tuned rig; "game" the
+lights of CS2's inspect view (maps/warehouse_vanity: for each kind of item, the dynamic and
+stationary lights that reach its slot, seen from its camera, `render/game-lights.js`); "auto"
+(default) uses the game's for weapons and knives in the Warehouse scene, the studio elsewhere.
+Gains per kind (direct lights, room light from the scene's probe), fitted on the golden set
+(2026-11-09): weapons 4, 4 (score 45 against 42 with the studio), knives 3, 8 (47 against 29).
+Gloves, display items and agents are not fitted yet. Same shader, same cost: no speed lost.
+
+The StatTrak display: its self-illumination x2.5 (`STATTRAK_GLOW`), as bright as the game's digits
+with its bloom (measured on a capture); no bloom pass, to stay fast.
+
+Scenes: each vanity map captured all round in the game from its inspect camera
+(`golden/capture_pano.py`: 42 views, particles off so no frozen rain, the console's state checked
+on screen) and stitched (`golden/stitch_pano.py`: known directions, exposure gains fitted on the
+overlaps) into a 4096x2048 panorama, `imageKind` "panorama". It turns with the view
+(`uSkyTurn`), the scene's reflections too: the item is seen from all round, in its scene.
+
 ## Stickers (csgo_weapon F_STICKERS)
 
 The weapon shader's sticker block is ported from the game's decompiled `csgo_weapon` pixel

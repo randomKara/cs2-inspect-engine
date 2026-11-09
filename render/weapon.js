@@ -240,6 +240,7 @@ vec3 sheen(vec3 axis, float sharpness, vec3 n, vec3 v, float roughness, vec3 col
 // the camera; mip i blurred for roughness i / (levels - 1).
 uniform bool uEnvMap;
 uniform sampler2D tEnv;
+uniform mat3 uSkyTurn;         // a panorama scene turns with the view (camera space -> the scene's)
 uniform float uEnvLevels;
 
 vec2 equirect(vec3 d) {
@@ -247,7 +248,7 @@ vec2 equirect(vec3 d) {
 }
 
 vec3 environment(vec3 d, float roughness) {
-  if (uEnvMap) return textureLod(tEnv, equirect(normalize(d)), clamp(roughness, 0.0, 1.0) * (uEnvLevels - 1.0)).rgb;
+  if (uEnvMap) return textureLod(tEnv, equirect(normalize(uSkyTurn * d)), clamp(roughness, 0.0, 1.0) * (uEnvLevels - 1.0)).rgb;
   float y = d.y;
   float blur = 0.08 + roughness * roughness * 0.9;
   vec3 c = mix(uEnvGround, uEnvHorizon, smoothstep(-0.35 - blur, 0.0 + blur * 0.3, y));
@@ -825,6 +826,7 @@ uniform sampler2D tSky;
 uniform vec2 uTanHalfFov;  // the background's own, wider than the item's: a far scene, not magnified
 uniform vec3 uCrop;        // the camera's zoom, as for the item
 uniform bool uPhoto;       // a flat picture of the scene (the game's inspect view), covering the canvas
+uniform mat3 uSkyTurn;     // a panorama turns with the view (the item seen from all round, in its scene)
 uniform float uAspect;     // canvas width / height, over the picture's
 out vec4 outColor;
 const float PI = 3.14159265;
@@ -834,7 +836,7 @@ void main() {
     outColor = vec4(texture(tSky, vec2(0.5 + vNdc.x * 0.5 * s.x, 0.5 - vNdc.y * 0.5 * s.y)).rgb, 1.0);
     return;
   }
-  vec3 d = normalize(vec3((uCrop.xy + vNdc / uCrop.z) * uTanHalfFov, -1.0));
+  vec3 d = uSkyTurn * normalize(vec3((uCrop.xy + vNdc / uCrop.z) * uTanHalfFov, -1.0));
   vec2 uv = vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
   // a little blur, as the game's depth of field: the scene is a 1024-pixel panorama
   vec2 px = vec2(1.0) / vec2(textureSize(tSky, 0));
@@ -846,6 +848,13 @@ void main() {
 `;
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+/** Column-major mat3: camera-space directions turned by the view's [yaw, pitch] away from its framing. */
+function skyTurn([yaw, pitch] = [0, 0]) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // Ry(yaw) * Rx(pitch)
+  return new Float32Array([cy, 0, -sy, sy * sp, cp, cy * sp, sy * cp, -sp, cy * cp]);
+}
 
 export class WeaponRenderer {
   constructor(gl) {
@@ -889,6 +898,7 @@ export class WeaponRenderer {
       setUniform(gl, this.sky.uniforms.uTanHalfFov, [skyTan * (tx / ty), skyTan]);
       setUniform(gl, this.sky.uniforms.uCrop, crop);
       setUniform(gl, this.sky.uniforms.uPhoto, map.photo);
+      gl.uniformMatrix3fv(this.sky.uniforms.uSkyTurn.location, false, skyTurn(map.photo ? [0, 0] : this.skyTurn));
       setUniform(gl, this.sky.uniforms.uAspect, (viewport[0] / Math.max(1, viewport[1])) / (map.imageAspect || 1));
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -896,6 +906,7 @@ export class WeaponRenderer {
     }
     gl.useProgram(program);
     setUniform(gl, uniforms.uEnvMap, Boolean(map));
+    if (uniforms.uSkyTurn) gl.uniformMatrix3fv(uniforms.uSkyTurn.location, false, skyTurn(map && !map.photo ? this.skyTurn : [0, 0]));
     if (map) {
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, map.env);

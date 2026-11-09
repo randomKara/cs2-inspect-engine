@@ -336,13 +336,17 @@ function blendTrs(a, b, k) {
 
 const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
 const CARD_LIGHT = 2;
+// the StatTrak display's digits: the game's bloom makes them glow about twice as bright as their
+// self-illumination alone (measured on a CS2 capture, 2026-11-09); no bloom pass here, to stay fast
+const STATTRAK_GLOW = 2.5;
 const CARD_CORNER = 0.045;  // the sticker card's corner radius, share of its width (CS2 captures)
 const CARD_STICKER_SCALE = 1.0;  // the sticker on its card: >1 leaves paper round it (fitted on CS2 captures)
-// "game" lighting (the inspect view's own lights, render/game-lights.js): gains of its direct lights
-// and of the room's light (the environment: the probes carry the map's baked lights), fitted on CS2
-// captures (golden/compare.py)
-const GAME_LIGHT_GAIN = 1.0;
-const GAME_ROOM_GAIN = 1.0;
+// "game" lighting (the inspect view's own lights, render/game-lights.js): per kind of item, gains of
+// its direct lights and of the room's light (the environment: the probes carry the map's baked
+// lights). Fitted on CS2 captures (golden/compare.py, 2026-11-09, room = the Warehouse scene):
+// weapons 45 against 42 with the studio, knives 47 against 29. Only these two are fitted: "auto"
+// uses the game's lights for them in the Warehouse (the game's inspect room), the studio elsewhere.
+const GAME_GAINS = { weapon: [4, 4], knife: [3, 8] };
 
 /** Which of the game's inspect setups lights an item (render/game-lights.js). */
 function rigKind(item) {
@@ -541,10 +545,10 @@ export class SkinEngine {
     this.stickerSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.orbit = { yaw: 0, pitch: 0, distance: 1, target: [0, 0, 0], fov: 0.5 };
-    // lighting: "studio" (hand-tuned rig) or "game" (the inspect view's lights); gameGain: direct, room
-    this.lighting = options.lighting ?? "studio";
-    this.gameGain = [GAME_LIGHT_GAIN, GAME_ROOM_GAIN];
-    this.defaultGameGain = this.gameGain;
+    // lighting: "auto" (the game's lights where fitted, in its Warehouse; else the studio), "studio"
+    // (hand-tuned rig) or "game" (the inspect view's lights); gameGain: [direct, room] overriding GAME_GAINS
+    this.lighting = options.lighting ?? "auto";
+    this.gameGain = null;
     this.item = null;
     this.clock = null;  // seconds, for things that move by themselves (liquids); null: still
   }
@@ -1033,6 +1037,7 @@ export class SkinEngine {
    * the studio. Resolves once it is shown; unknown names reject.
    */
   async setEnvironment(name) {
+    this.environmentName = name ?? null;
     if (!name) {
       this.renderer.envMap = null;
       this.render();
@@ -1216,7 +1221,7 @@ export class SkinEngine {
         };
         const first = v => (Array.isArray(v) ? v[0] : v) ?? 0;
         // csgo_weapon's self-illumination (the StatTrak display), alpha test and depth bias
-        next.selfIllum = first(target.F_SELF_ILLUM) ? first(target.g_flSelfIllumBrightness) || 1 : 0;
+        next.selfIllum = first(target.F_SELF_ILLUM) ? (first(target.g_flSelfIllumBrightness) || 1) * (first(target.F_STATTRAK) ? STATTRAK_GLOW : 1) : 0;
         next.alphaTest = first(target.F_ALPHA_TEST) ? first(target.g_flAlphaTestReference) || 0.5 : 0;
         next.zBias = first(target.g_flZBias);
         next.roughMetalSrgb = false;
@@ -1336,6 +1341,7 @@ export class SkinEngine {
     this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
     this.orbit.margin = this.item.agent ? 1.25 : 1.8;  // a standing agent fills the view's height
+    this.framed = { yaw: this.orbit.yaw, pitch: this.orbit.pitch };  // a panorama scene turns from here
     this.fit();
   }
 
@@ -1542,12 +1548,15 @@ export class SkinEngine {
     // 2026-11-09): lit far more than a weapon (its paper shows near white), and a new, glossy
     // sticker reflects little (the room behind the camera is dark; ours would veil it)
     const card = this.item.weapon === "@card";
-    const game = this.lighting === "game";
+    const kind = rigKind(this.item);
+    const game = this.lighting === "game" || (this.lighting === "auto" && this.environmentName === "warehouse" && GAME_GAINS[kind] !== undefined);
+    const gain = this.gameGain ?? GAME_GAINS[kind] ?? [4, 4];
     this.renderer.lightDiffuse = card && !game ? CARD_LIGHT : 1.0;
     this.renderer.holoShift = card ? HOLO_SHIFT_CARD : HOLO_SHIFT_WEAPON;
-    this.renderer.rig = game ? GAME_RIGS[rigKind(this.item)].map(({ axis, light }) =>
-      ({ axis, light: [light[0] * this.gameGain[0], light[1] * this.gameGain[0], light[2] * this.gameGain[0], light[3]] })) : null;
-    this.renderer.envDiffuseScale = game ? this.gameGain[1] : 1;
+    this.renderer.skyTurn = this.framed && !this.item.anim ? [this.orbit.yaw - this.framed.yaw, this.orbit.pitch - this.framed.pitch] : [0, 0];
+    this.renderer.rig = game ? GAME_RIGS[kind].map(({ axis, light }) =>
+      ({ axis, light: [light[0] * gain[0], light[1] * gain[0], light[2] * gain[0], light[3]] })) : null;
+    this.renderer.envDiffuseScale = game ? gain[1] : 1;
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

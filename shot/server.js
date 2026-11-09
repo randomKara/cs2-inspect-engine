@@ -147,9 +147,10 @@ function shotParams(query) {
     yaw: num("yaw", 0, -360, 360), pitch: num("pitch", 0, -90, 90), zoom: num("zoom", 1, 0.2, 5),
   };
   if (query.has("span")) params.span = num("span", 1, 0.05, 20);
-  // lighting: "studio" (default) or "game" (the inspect view's own lights); gain: its direct and room gains (calibration)
+  // lighting: "auto" (default: the game's lights for weapons and knives in the Warehouse scene), "studio" or
+  // "game" (the inspect view's own lights); gain: its direct and room gains (calibration)
   const lighting = query.get("lighting");
-  if (lighting && lighting !== "studio" && lighting !== "game") throw new RangeError("lighting must be studio or game");
+  if (lighting && !["auto", "studio", "game"].includes(lighting)) throw new RangeError("lighting must be auto, studio or game");
   if (lighting) params.lighting = lighting;
   if (query.has("gain")) {
     const g = query.get("gain").split(",").map(Number);

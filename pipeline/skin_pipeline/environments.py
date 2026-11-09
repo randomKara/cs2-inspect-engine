@@ -118,7 +118,16 @@ def build(vpk_dir, work_dir, out_dir, log=print):
         # The background: the game's own view of the scene from its inspect camera when it was
         # captured (golden/capture_bg.py: <work>/scene_captures/<package>.png), else the probe.
         capture = os.path.join(work_dir, "scene_captures", package + ".png")
-        if os.path.exists(capture):
+        # best: a 360° panorama stitched from views taken in the game (golden/capture_pano.py,
+        # golden/stitch_pano.py: <work>/scene_panos/<package>.jpg), clean (no particles) and whole
+        pano = os.path.join(work_dir, "scene_panos", package + ".jpg")
+        if os.path.exists(pano):
+            image = Image.open(pano).convert("RGB")
+            image.save(os.path.join(target, f"{name}.jpg"), quality=88)
+            w, h = image.size
+            image.crop((w * 3 // 8, h * 3 // 8, w * 5 // 8, h * 5 // 8)).resize((96, 96), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+            kind = "panorama"
+        elif os.path.exists(capture):
             photo = Image.open(capture).convert("RGB")
             photo.save(os.path.join(target, f"{name}.jpg"), quality=86)
             w, h = photo.size
