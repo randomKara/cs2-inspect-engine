@@ -175,7 +175,9 @@ class SkinViewer extends HTMLElement {
       : { ...own, gloves };
     const start = performance.now();
     const loaded = this.engine.item;
-    const sameModel = loaded && loaded.weapon === item.weapon && !item.weapon.startsWith("@") && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
+    // a sticker card: the same sticker with another wear (scrape) is a repaint
+    const sameCard = item.weapon === "@card" && (loaded?.stickers?.[0]?.id ?? null) === (item.stickers?.[0]?.stickerId ?? item.stickers?.[0]?.id ?? null);
+    const sameModel = loaded && loaded.weapon === item.weapon && (!item.weapon.startsWith("@") || sameCard) && loaded.paint === item.paint && (!item.variant || loaded.variant === item.variant)
       && JSON.stringify(loaded.keychains ?? []) === JSON.stringify(item.keychains ?? [])  // a charm is a model: a new load
       && sameGloves(loaded.worn, item.gloves, (loaded.agent || loaded.anim) && loaded.weaponData.kind !== "gloves")
       && (loaded.agent ?? undefined) === (loaded.anim ? undefined : item.agent) && (loaded.pose ?? undefined) === item.pose
