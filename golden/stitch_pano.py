@@ -1,6 +1,6 @@
 """Stitches the views of golden/capture_pano.py into an equirectangular panorama.
 
-    python3 golden/stitch_pano.py views_dir out.jpg [width]
+    python3 golden/stitch_pano.py views_dir out.jpg [width]   # 8192 by default: the views hold ~6500 px round
 
 Every view was taken from the same point (the scene's inspect camera), so no feature matching is
 needed: each one is projected onto the sphere from its known direction and field of view. The
@@ -49,7 +49,7 @@ def project(img, d, pitch, yaw, tan_x, tan_y):
     h, w = img.shape[:2]
     mx = ((sx * 0.5 + 0.5) * w - 0.5).astype(np.float32)
     my = ((0.5 - sy * 0.5) * h - 0.5).astype(np.float32)
-    col = cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT).astype(np.float32)
+    col = cv2.remap(img, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT).astype(np.float32)
     # weight: 1 inside, falling to 0 at the edges (feathered blend)
     wgt = np.clip(1 - np.maximum(np.abs(sx), np.abs(sy)), 0, 1) ** 1.5 * ok
     return col, wgt.astype(np.float32)
@@ -57,7 +57,7 @@ def project(img, d, pitch, yaw, tan_x, tan_y):
 
 def main():
     folder, out = sys.argv[1], sys.argv[2]
-    width = int(sys.argv[3]) if len(sys.argv) > 3 else 4096
+    width = int(sys.argv[3]) if len(sys.argv) > 3 else 8192
     meta = json.load(open(os.path.join(folder, "shots.json")))
     tan_x = math.tan(math.radians(meta["fov43"] / 2)) * (16 / 9) / (4 / 3)
     tan_y = tan_x * 9 / 16

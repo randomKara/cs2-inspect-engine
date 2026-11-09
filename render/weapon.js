@@ -838,12 +838,9 @@ void main() {
   }
   vec3 d = uSkyTurn * normalize(vec3((uCrop.xy + vNdc / uCrop.z) * uTanHalfFov, -1.0));
   vec2 uv = vec2(0.5 + atan(d.x, -d.z) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
-  // a little blur, as the game's depth of field: the scene is a 1024-pixel panorama
-  vec2 px = vec2(1.0) / vec2(textureSize(tSky, 0));
-  vec3 c = textureLod(tSky, uv, 0.0).rgb * 0.36;
-  c += (textureLod(tSky, uv + vec2(px.x, 0.0) * 1.5, 0.0).rgb + textureLod(tSky, uv - vec2(px.x, 0.0) * 1.5, 0.0).rgb
-      + textureLod(tSky, uv + vec2(0.0, px.y) * 1.5, 0.0).rgb + textureLod(tSky, uv - vec2(0.0, px.y) * 1.5, 0.0).rgb) * 0.16;
-  outColor = vec4(c, 1.0);  // sRGB bytes, written as they are
+  // sharp: the scene is an 8192-pixel panorama stitched from the game's views (mipmapped, so a
+  // narrow canvas stays clean)
+  outColor = vec4(texture(tSky, uv).rgb, 1.0);  // sRGB bytes, written as they are
 }
 `;
 

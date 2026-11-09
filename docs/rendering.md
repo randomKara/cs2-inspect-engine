@@ -173,8 +173,9 @@ with its bloom (measured on a capture); no bloom pass, to stay fast.
 Scenes: each vanity map captured all round in the game from its inspect camera
 (`golden/capture_pano.py`: 42 views, particles off so no frozen rain, the console's state checked
 on screen) and stitched (`golden/stitch_pano.py`: known directions, exposure gains fitted on the
-overlaps) into a 4096x2048 panorama, `imageKind` "panorama". It turns with the view
-(`uSkyTurn`), the scene's reflections too: the item is seen from all round, in its scene.
+overlaps, bicubic) into an 8192x4096 panorama (the views hold about 6,500 pixels round),
+`imageKind` "panorama", drawn sharp (mipmapped, no blur; scaled down on GPUs below 8192). The
+scene stays still while the item turns, as in the game (`uSkyTurn` can turn it, unused).
 
 ## Stickers (csgo_weapon F_STICKERS)
 

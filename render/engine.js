@@ -1049,7 +1049,15 @@ export class SkinEngine {
     const map = await this.cached(`env:${name}`, async () => {
       const [bin, bitmap] = await Promise.all([
         this.fetchOk(entry.env).then(r => r.arrayBuffer()),
-        this.fetchOk(entry.image).then(r => r.blob()).then(b => createImageBitmap(b)),
+        // a panorama wider than the GPU takes (8192: some phones stop at 4096) is scaled down
+        this.fetchOk(entry.image).then(r => r.blob()).then(async b => {
+          const max = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
+          const bitmap = await createImageBitmap(b);
+          if (bitmap.width <= max) return bitmap;
+          const scaled = await createImageBitmap(bitmap, { resizeWidth: max, resizeHeight: Math.round(bitmap.height * max / bitmap.width), resizeQuality: "high" });
+          bitmap.close();
+          return scaled;
+        }),
       ]);
       let offset = 0;
       const levels = entry.levels.map(([width, height]) => {
@@ -1058,7 +1066,7 @@ export class SkinEngine {
         return { data, width, height };
       });
       const photo = entry.imageKind === "photo";
-      return { env: createMipChainTexture(this.gl, levels), image: createTexture(this.gl, bitmap, { srgb: false, mipmaps: photo }),
+      return { env: createMipChainTexture(this.gl, levels), image: createTexture(this.gl, bitmap, { srgb: false, mipmaps: true }),
         levels: levels.length, photo, imageAspect: bitmap.width / bitmap.height };
     });
     this.renderer.envMap = map;
@@ -1553,7 +1561,8 @@ export class SkinEngine {
     const gain = this.gameGain ?? GAME_GAINS[kind] ?? [4, 4];
     this.renderer.lightDiffuse = card && !game ? CARD_LIGHT : 1.0;
     this.renderer.holoShift = card ? HOLO_SHIFT_CARD : HOLO_SHIFT_WEAPON;
-    this.renderer.skyTurn = this.framed && !this.item.anim ? [this.orbit.yaw - this.framed.yaw, this.orbit.pitch - this.framed.pitch] : [0, 0];
+    // the scene stays still while the item turns, as in the game's inspect view
+    this.renderer.skyTurn = [0, 0];
     this.renderer.rig = game ? GAME_RIGS[kind].map(({ axis, light }) =>
       ({ axis, light: [light[0] * gain[0], light[1] * gain[0], light[2] * gain[0], light[3]] })) : null;
     this.renderer.envDiffuseScale = game ? gain[1] : 1;
