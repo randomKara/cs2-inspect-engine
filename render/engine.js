@@ -335,7 +335,9 @@ function blendTrs(a, b, k) {
 }
 
 const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
-const CARD_LIGHT = 3.0;
+const CARD_LIGHT = 2;
+const CARD_CORNER = 0.045;  // the sticker card's corner radius, share of its width (CS2 captures)
+const CARD_STICKER_SCALE = 1.0;  // the sticker on its card: >1 leaves paper round it (fitted on CS2 captures)
 // "game" lighting (the inspect view's own lights, render/game-lights.js): gains of its direct lights
 // and of the room's light (the environment: the probes carry the map's baked lights), fitted on CS2
 // captures (golden/compare.py)
@@ -350,7 +352,9 @@ function rigKind(item) {
   if (kind === "weapon") return /knife|bayonet/.test(item.weapon) ? "knife" : "weapon";
   return "display";
 }
-const CARD_ENV_SPECULAR = 0.25;
+// holo stickers: spectrum offset for the game's view light, per inspect setup (fitted on CS2 captures:
+// three holo stickers on their card, an AK-47 with a holo sticker)
+const HOLO_SHIFT_CARD = 0.1, HOLO_SHIFT_WEAPON = 0.35;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** Inverse of a rigid column-major 4x4 (rotation and translation). */
@@ -676,7 +680,7 @@ export class SkinEngine {
    */
   async cardItem(sticker) {
     const data = sticker ? await this.fetchJson(`stickers/${sticker.id}.json`) : null;
-    const place = data?.place ?? { offset: [0, 0], scale: 1.15, rotation: 0 };  // a sticker: a margin of paper round it
+    const place = data?.place ?? { offset: [0, 0], scale: CARD_STICKER_SCALE, rotation: 0 };  // a sticker: a margin of paper round it
     const target = {
       F_STICKERS: 1, g_tColor: data?.card?.g_tColor, g_tNormal: data?.card?.g_tNormal,
       g_tStickerScratches: data?.card?.g_tStickerScratches,  // the weapons' scratches: the wear is scraped as on a weapon
@@ -703,13 +707,26 @@ export class SkinEngine {
     };
   }
 
-  /** A square of 15 cm facing +z, its texture coordinates (both sets) top-left to bottom-right. */
+  /**
+   * A square of 15 cm facing +z with rounded corners (as the game's sticker card), its texture
+   * coordinates (both sets) top-left to bottom-right.
+   */
   cardPrimitive() {
     if (this.card) return this.card;
     const gl = this.gl;
-    const h = 0.075;
-    const pos = [-h, h, 0, h, h, 0, h, -h, 0, -h, -h, 0];
-    const uv = [0, 0, 1, 0, 1, 1, 0, 1];
+    const h = 0.075, r = h * 2 * CARD_CORNER, steps = 6;
+    // outline: each corner a quarter circle, then a fan from the centre
+    const outline = [];
+    for (const [cx, cy, a0] of [[h - r, h - r, 0], [-h + r, h - r, 90], [-h + r, -h + r, 180], [h - r, -h + r, 270]]) {
+      for (let i = 0; i <= steps; i++) {
+        const a = ((a0 + (90 * i) / steps) * Math.PI) / 180;
+        outline.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+      }
+    }
+    const pts = [[0, 0], ...outline];
+    const pos = pts.flatMap(([x, y]) => [x, y, 0]);
+    const uv = pts.flatMap(([x, y]) => [x / (2 * h) + 0.5, 0.5 - y / (2 * h)]);
+    const indices = outline.map((_, i) => [0, 1 + i, 1 + ((i + 1) % outline.length)]).flat();  // counter-clockwise from +z: front facing
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const attribute = (location, data, size) => {
@@ -719,14 +736,14 @@ export class SkinEngine {
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
     };
     attribute(0, pos, 3);
-    attribute(1, [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3);
-    attribute(2, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], 4);
+    attribute(1, pts.flatMap(() => [0, 0, 1]), 3);
+    attribute(2, pts.flatMap(() => [1, 0, 0, 1]), 4);
     attribute(3, uv, 2);
     attribute(4, uv, 2);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    this.card = { vao, count: 6, indexType: gl.UNSIGNED_SHORT, material: "card", role: "plain", stickerUv: true,
+    this.card = { vao, count: indices.length, indexType: gl.UNSIGNED_SHORT, material: "card", role: "plain", stickerUv: true,
       bounds: { min: [-h, -h, 0], max: [h, h, 0] }, surface: { area: 4 * h * h, centroid: [0, 0, 0] } };
     return this.card;
   }
@@ -1527,7 +1544,7 @@ export class SkinEngine {
     const card = this.item.weapon === "@card";
     const game = this.lighting === "game";
     this.renderer.lightDiffuse = card && !game ? CARD_LIGHT : 1.0;
-    this.renderer.envSpecular = card && !game ? CARD_ENV_SPECULAR : 1.0;
+    this.renderer.holoShift = card ? HOLO_SHIFT_CARD : HOLO_SHIFT_WEAPON;
     this.renderer.rig = game ? GAME_RIGS[rigKind(this.item)].map(({ axis, light }) =>
       ({ axis, light: [light[0] * this.gameGain[0], light[1] * this.gameGain[0], light[2] * this.gameGain[0], light[3]] })) : null;
     this.renderer.envDiffuseScale = game ? this.gameGain[1] : 1;

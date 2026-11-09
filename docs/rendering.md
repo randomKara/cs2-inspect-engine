@@ -186,14 +186,19 @@ light wall for graffiti (the texture tinted by the link's tint, `stickers/tints.
 A sticker's card is scraped as on a weapon (checked against CS2 captures of the same sticker on an
 AK-47 at wear 0, 0.3, 0.5, 0.7, 0.9, 2026-11-09): it uses the weapons' scratches
 (`sticker_default_scratches`, in each sticker's `card`) and a neutral sticker mask (1, 0.5: allowed
-everywhere, no cavity bias, as the weapons' unmasked parts). Its lighting follows the game's
-inspect view of a sticker item: the lights' diffuse x3 (`CARD_LIGHT`, the paper shows near white)
-and the room's reflection x0.25 (`CARD_ENV_SPECULAR`: behind the camera the game's room is dark;
-ours veiled a new, glossy sticker).
+everywhere, no cavity bias, as the weapons' unmasked parts).
+
+The card, fitted on the golden set (`golden/`, 18 stickers of every finish captured in CS2,
+2026-11-09; mean score 26 -> 70): the sticker fills it (`CARD_STICKER_SCALE` 1), rounded corners
+(`CARD_CORNER`, 4.5 % of its width), its lights' diffuse x2 (`CARD_LIGHT`: the game lights its
+display slot more than a weapon). Its triangles used to face away from the camera: every
+reflection was then seen at a grazing angle (Fresnel), which turned foil and gold stickers grey
+or black.
 
 Holo stickers: the spectrum is looked up at `hm.y + dot(v, n) + dot(v, L)` as in the game, `L`
-being the game's per-view light; ours (the key light) is less frontal, so 0.25 is added (fitted on
-the same captures: the game shows Natus Vincere (Holo) | Katowice 2014 yellow-orange, ours was green).
+being the game's per-view light, which is not our key light and differs per inspect setup: an
+offset is added, fitted on CS2 captures (`HOLO_SHIFT_CARD` 0.1 on three holo stickers on their
+card, `HOLO_SHIFT_WEAPON` 0.35 on an AK-47 with a holo sticker).
 
 ## Agents, equipped view, first-person inspects
 

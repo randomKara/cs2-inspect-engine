@@ -360,6 +360,7 @@ uniform mediump sampler2DArray tStickerSfx;      // g_tSfxMask: rgb holo mask (a
 uniform mediump sampler2DArray tStickerSpectrum; // g_tHoloSpectrum (sRGB)
 uniform mediump sampler2DArray tStickerGlitter;  // g_tGlitterNormal: rg flake normal, a mask
 uniform vec4 uStickerPlace[5];   // offset (projection units), scale, rotation (turns)
+uniform float uHoloShift;        // holo spectrum offset of the inspect setup (see the holo lookup)
 uniform vec4 uStickerWear[5];    // wear, wear bias x, y, wear scratches
 uniform vec4 uStickerLook[5];    // color boost, sfx color boost, tint saturate, glitter scale
 uniform vec3 uStickerTint[5];    // g_vColorTint (linear)
@@ -550,9 +551,9 @@ void main() {
       if (holo) {
         vec3 hm = texture(tStickerSfx, layer, -1.0).rgb;
         if (hm.x > 0.0) {
-          // the game's view light (PerViewLighting) is more frontal than our key light: in its inspect
-          // view dot(v, L) is ~0.25 higher (fitted on CS2 captures of a holo sticker, card and AK, 2026-11-09)
-          vec2 huv = vec2(hm.y + dot(v, ng) + dot(v, uLightAxis[0]) + 0.25, hm.z);
+          // the game's view light (PerViewLighting) is not our key light: its term is offset per inspect
+          // setup (uHoloShift: a weapon's slot, the display slot of a sticker card), fitted on CS2 captures
+          vec2 huv = vec2(hm.y + dot(v, ng) + dot(v, uLightAxis[0]) + uHoloShift, hm.z);
           if (clampV) {
             float h = float(textureSize(tStickerSpectrum, 0).y);
             huv.y = clamp(huv.y, 0.5 / h, 1.0 - 0.5 / h);
@@ -615,7 +616,8 @@ void main() {
   mat3 toCamera = transpose(uCameraBasis);
   float nDotV = clamp(dot(n, v), 0.001, 1.0);
   vec3 envSpecular = environment(toCamera * reflect(-v, n), roughness) * envBrdf(f0, roughness, nDotV);
-  color += envSpecular * uEnvSpecular * (1.0 - cloth);
+  // a sticker card's room reflection is cut down on its paper and plastic, never on metal (foil, gold: their color is that reflection)
+  color += envSpecular * mix(uEnvSpecular, 1.0, metalness) * (1.0 - cloth);
   // cloth under the environment: Charlie's directional albedo is about 0.1-0.2 for usual roughness
   if (cloth > 0.0) color += cloth * sheenColor * environment(toCamera * n, 1.0) * 0.15;
   diffuseLight += environment(toCamera * n, 1.0) * uEnvDiffuse;
@@ -921,6 +923,7 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uEnvDiffuse, env.diffuse * (this.envDiffuseScale ?? 1));
     if (uniforms.uLightDiffuse) setUniform(gl, uniforms.uLightDiffuse, this.lightDiffuse ?? 1);
     if (uniforms.uEnvSpecular) setUniform(gl, uniforms.uEnvSpecular, this.envSpecular ?? 1);
+    if (uniforms.uHoloShift) setUniform(gl, uniforms.uHoloShift, this.holoShift ?? 0.35);
     const axes = [];
     const lights = [];
     for (const { axis, light } of this.rig ?? STUDIO_RIG) {  // the game's lights (game-lights.js) or the studio's
