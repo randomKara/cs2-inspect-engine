@@ -30,7 +30,7 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `anim` | the first-person inspect: `1` (the weapon's first clip) or a clip name (`inspectClips()`); played once when shown, then held at its last frame |
 | `gloves` | gloves worn instead of the agent's own (equipped view and first person, not on a gloves item): `sporty_gloves,<paint>,<seed>,<wear>`, JSON `{ "weapon", "paint", "seed", "wear" }`, or an inspect link of gloves |
 
-Changing `seed` or `wear` re-paints without loading anything. Attributes set together
+Changing `seed` or `wear` re-paints without loading anything. A sticker on its own (`weapon="@card"`, `stickers='[{"slot":0,"stickerId":70,"wear":0.7}]'`) is the same: a new `wear` (scrape, 0–1) of the same sticker re-paints it. Attributes set together
 (in the same task) are applied together.
 
 | Event | `detail` |
