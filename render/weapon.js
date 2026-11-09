@@ -159,6 +159,8 @@ uniform vec3 uEnvHorizon;
 uniform vec3 uEnvGround;
 uniform float uEnvStrip;
 uniform float uEnvDiffuse;     // scale of the environment's diffuse lighting
+uniform float uLightDiffuse;   // scale of the lights' diffuse (a sticker card: lit brighter)
+uniform float uEnvSpecular;    // scale of the environment's reflection (a sticker card: the game's dark room behind the camera)
 uniform vec3 uLightAxis[6];
 uniform vec4 uLight[6];        // rgb: amplitude, a: sharpness
 uniform int uDebug;
@@ -540,7 +542,9 @@ void main() {
       if (holo) {
         vec3 hm = texture(tStickerSfx, layer, -1.0).rgb;
         if (hm.x > 0.0) {
-          vec2 huv = vec2(hm.y + dot(v, ng) + dot(v, uLightAxis[0]), hm.z);
+          // the game's view light (PerViewLighting) is more frontal than our key light: in its inspect
+          // view dot(v, L) is ~0.25 higher (fitted on CS2 captures of a holo sticker, card and AK, 2026-11-09)
+          vec2 huv = vec2(hm.y + dot(v, ng) + dot(v, uLightAxis[0]) + 0.25, hm.z);
           if (clampV) {
             float h = float(textureSize(tStickerSpectrum, 0).y);
             huv.y = clamp(huv.y, 0.5 / h, 1.0 - 0.5 / h);
@@ -595,7 +599,7 @@ void main() {
   for (int i = 0; i < 6; i++) {
     vec3 amp = uLight[i].rgb;
     float sharp = uLight[i].a;
-    diffuseLight += amp * sgIrradiance(uLightAxis[i], sharp, n) / PI;
+    diffuseLight += amp * uLightDiffuse * sgIrradiance(uLightAxis[i], sharp, n) / PI;
     color += amp * sgSpecular(uLightAxis[i], sharp, n, v, roughness, f0) * (1.0 - cloth);
     if (cloth > 0.0) color += cloth * amp * sheen(uLightAxis[i], sharp, n, v, roughness, sheenColor);
   }
@@ -603,7 +607,7 @@ void main() {
   mat3 toCamera = transpose(uCameraBasis);
   float nDotV = clamp(dot(n, v), 0.001, 1.0);
   vec3 envSpecular = environment(toCamera * reflect(-v, n), roughness) * envBrdf(f0, roughness, nDotV);
-  color += envSpecular * (1.0 - cloth);
+  color += envSpecular * uEnvSpecular * (1.0 - cloth);
   // cloth under the environment: Charlie's directional albedo is about 0.1-0.2 for usual roughness
   if (cloth > 0.0) color += cloth * sheenColor * environment(toCamera * n, 1.0) * 0.15;
   diffuseLight += environment(toCamera * n, 1.0) * uEnvDiffuse;
@@ -907,6 +911,8 @@ export class WeaponRenderer {
     setUniform(gl, uniforms.uEnvGround, env.ground);
     setUniform(gl, uniforms.uEnvStrip, env.strip);
     setUniform(gl, uniforms.uEnvDiffuse, env.diffuse);
+    if (uniforms.uLightDiffuse) setUniform(gl, uniforms.uLightDiffuse, this.lightDiffuse ?? 1);
+    if (uniforms.uEnvSpecular) setUniform(gl, uniforms.uEnvSpecular, this.envSpecular ?? 1);
     const axes = [];
     const lights = [];
     for (const { axis, light } of STUDIO_RIG) {

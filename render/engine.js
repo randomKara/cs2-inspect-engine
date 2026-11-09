@@ -326,6 +326,8 @@ function blendTrs(a, b, k) {
 }
 
 const rowsToColumns = m => [0, 1, 2, 3].flatMap(c => [0, 1, 2, 3].map(r => m[r * 4 + c]));
+const CARD_LIGHT = 3.0;
+const CARD_ENV_SPECULAR = 0.25;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** Inverse of a rigid column-major 4x4 (rotation and translation). */
@@ -448,6 +450,9 @@ export class SkinEngine {
       black: solidTexture(this.gl, [0, 0, 0, 1]),
       clear: solidTexture(this.gl, [0, 0, 0, 0], true),
       stickerNR: solidTexture(this.gl, [0.5, 0.5, 0.7, 0]),  // flat, fairly rough (patches have no such map)
+      // a sticker card's g_tStickerWepInputs: stickers allowed everywhere, neutral cavity (as the
+      // weapons' unmasked parts, sticker_gaps: 1, 0.5); white would double the wear
+      cardInputs: solidTexture(this.gl, [1, 0.5, 0, 0]),
     };
     this.stickerSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
     this.meshSampler = createSampler(this.gl, { filter: "trilinear", wrapU: "wrap", wrapV: "wrap" }, this.gl.getExtension("EXT_texture_filter_anisotropic"));
@@ -590,6 +595,7 @@ export class SkinEngine {
     const place = data?.place ?? { offset: [0, 0], scale: 1.15, rotation: 0 };  // a sticker: a margin of paper round it
     const target = {
       F_STICKERS: 1, g_tColor: data?.card?.g_tColor, g_tNormal: data?.card?.g_tNormal,
+      g_tStickerScratches: data?.card?.g_tStickerScratches,  // the weapons' scratches: the wear is scraped as on a weapon
       g_vColorTint: data?.kind === "graffiti" ? [0.72, 0.71, 0.68] : [1, 1, 1],
     };
     return {
@@ -1061,7 +1067,7 @@ export class SkinEngine {
       const slots = part.attached ? null : item.weaponData.stickerSlots?.[item.variant] ?? null;
       const card = item.weaponData.kind === "card";  // the whole card takes the sticker
       part.stickers = inputs || card
-        ? { ...stickerUniforms(target, mine, data.slice(base, base + mine.length), slots, tints), inputs: inputs ?? this.defaults.white, base }
+        ? { ...stickerUniforms(target, mine, data.slice(base, base + mine.length), slots, tints), inputs: inputs ?? (card ? this.defaults.cardInputs : this.defaults.white), base }
         : null;
     }));
     item.stickerState = { arrays, scratches: scratches ?? this.defaults.white, sampler: this.stickerSampler, count: stickers.length };
@@ -1425,6 +1431,12 @@ export class SkinEngine {
     for (const p of parts) if (p.liquidValues) p.liquid = p.liquidValues(p.seed ?? this.item.seed, view, boneUp);
     this.renderer.time = this.clock ?? 0;
     this.renderer.stickers = this.item.stickerState ?? null;
+    // a sticker on its card, as in the game's inspect view (CS2 capture of a sticker item,
+    // 2026-11-09): lit far more than a weapon (its paper shows near white), and a new, glossy
+    // sticker reflects little (the room behind the camera is dark; ours would veil it)
+    const card = this.item.weapon === "@card";
+    this.renderer.lightDiffuse = card ? CARD_LIGHT : 1.0;
+    this.renderer.envSpecular = card ? CARD_ENV_SPECULAR : 1.0;
     this.renderer.draw(parts, this.camera(), [this.canvas.width, this.canvas.height]);
   }
 

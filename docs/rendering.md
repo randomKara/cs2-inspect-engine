@@ -183,6 +183,18 @@ Items with no 3D model of their own in the game's inspect view (a sticker, a pat
 are drawn on a card with the same sticker shading: a sticker's paper backing, a patch's card, a
 light wall for graffiti (the texture tinted by the link's tint, `stickers/tints.json`).
 
+A sticker's card is scraped as on a weapon (checked against CS2 captures of the same sticker on an
+AK-47 at wear 0, 0.3, 0.5, 0.7, 0.9, 2026-11-09): it uses the weapons' scratches
+(`sticker_default_scratches`, in each sticker's `card`) and a neutral sticker mask (1, 0.5: allowed
+everywhere, no cavity bias, as the weapons' unmasked parts). Its lighting follows the game's
+inspect view of a sticker item: the lights' diffuse x3 (`CARD_LIGHT`, the paper shows near white)
+and the room's reflection x0.25 (`CARD_ENV_SPECULAR`: behind the camera the game's room is dark;
+ours veiled a new, glossy sticker).
+
+Holo stickers: the spectrum is looked up at `hm.y + dot(v, n) + dot(v, L)` as in the game, `L`
+being the game's per-view light; ours (the key light) is less frontal, so 0.25 is added (fitted on
+the same captures: the game shows Natus Vincere (Holo) | Katowice 2014 yellow-orange, ours was green).
+
 ## Agents, equipped view, first-person inspects
 
 Agents are skinned on the GPU (4 bones per vertex, bone matrices in a float texture). Poses are

@@ -45,10 +45,17 @@ def patch_values(material):
     return values, place
 
 
+# The scratches every weapon's sticker block uses (csgo_weapon g_tStickerScratches): a sticker on
+# its card is scraped with them too.
+DEFAULT_SCRATCHES = "materials/default/stickers/sticker_default_scratches_psd_a9ad199b.vtex"
+
+
 def card(material):
     """What the item shows itself on in the game's inspect view: the material's own color and normal
-    (a sticker's paper backing, a patch's dark card)."""
-    return {k: {"texture": material.textures[k]} for k in ("g_tColor", "g_tNormal") if k in material.textures}
+    (a sticker's paper backing, a patch's dark card), and the scratches its wear is scraped with."""
+    out = {k: {"texture": material.textures[k]} for k in ("g_tColor", "g_tNormal") if k in material.textures}
+    out["g_tStickerScratches"] = {"texture": DEFAULT_SCRATCHES}
+    return out
 
 
 def build(catalog, materials, ids=None, log=print):
