@@ -23,6 +23,9 @@ import { GAME_RIGS } from "./game-lights.js";
 // An 8x8 AVIF for avifSupport(): its left half (200, 100, 50) with alpha 0, its right half (10, 220, 120) opaque.
 const AVIF_PROBE = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUEAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAHJAAAAPQACAAAAAQAAAa4AAAAbAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAACAAAAAgAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBIAAAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABgbWRhdBIACgUYCL9lUDIQEMAAAQDHnk15N41ii/1kgBIACgg4CL9tAQ0GkDIvEQIjUoAA8gAAEMWySpjBmujCO5T342pifjSunObfmPOdEFEtTkXbc+dhwF+p0GI=";
 
+// Uploads while an item is shown (SkinEngine.upload): pixels per band (2048 x 64), milliseconds of bands per frame.
+const UPLOAD_BAND = 2048 * 64, UPLOAD_BUDGET = 3;
+
 /** Picks texture and composite sizes for the device. */
 function defaultQuality() {
   const small = typeof matchMedia === "function" && matchMedia("(max-width: 800px)").matches;
@@ -490,6 +493,11 @@ const CLASS_POSES = [[/^(mp7|mp9|mp5sd|p90|bizon|ump45|mac10)$/, "mp7"], [/^(nov
   [/^(m249|negev)$/, "m249"], [/^(awp|ssg08|scar20|g3sg1)$/, "awp"], [/^(glock|hkp2000|usp_silencer|p250|fiveseven|tec9|cz75a|deagle|revolver|elite|taser)$/, "deagle"],
   [/./, "ak"]];
 
+/** A skeleton's inverse bind matrices, column-major: converted once (they are read for every bone of every frame). */
+function inverseBind(skeleton) {
+  return (skeleton.inverseBindColumns ??= skeleton.inverseBind.map(rowsToColumns));
+}
+
 const MAX_ZOOM = 12;
 const VIEWMODEL_OFFSET = [1, 1, -1];
 const SHARED_ARMS = /^characters\/models\/shared\/arms\//;  // an agent's default gloves and bare arms
@@ -558,6 +566,7 @@ export class SkinEngine {
     this.item = null;
     this.clock = null;  // seconds, for things that move by themselves (liquids); null: still
     this.avif = options.avif === false ? Promise.resolve(false) : this.avifSupport();
+    this.bands = this.bandSupport();
   }
 
   // -- loading ------------------------------------------------------------------------------
@@ -613,9 +622,85 @@ export class SkinEngine {
     const res = await this.fetchOk(path);
     if (ref.format === "rgb16f") return createHalfFloatTexture(this.gl, new Uint16Array(await res.arrayBuffer()), ref.width, ref.height);
     const bitmap = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
-    const tex = createTexture(this.gl, bitmap, { srgb });
+    const tex = await this.upload(bitmap, srgb);
     bitmap.close?.();
     return tex;
+  }
+
+  /**
+   * Uploads a decoded image as a mipmapped texture. Sending a 2048 texture to the GPU takes
+   * the page 10 to 100 ms, during which nothing else is drawn: once an item is on screen (its
+   * animation playing while its full-size textures arrive), a large image goes up in bands, a
+   * few milliseconds of them per frame, so that no frame is missed.
+   */
+  async upload(bitmap, srgb) {
+    const gl = this.gl, { width, height } = bitmap;
+    if (!this.progressive || !this.item || width * height <= 512 * 512 || !await this.bands) return createTexture(gl, bitmap, { srgb });
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(width, height))) + 1, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, width, height);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const rows = Math.max(16, Math.floor(UPLOAD_BAND / width));
+    for (let y = 0; y < height; y += rows) {
+      await this.uploadTurn();
+      // (bound again each time: other textures are handled between two bands)
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, width, Math.min(rows, height - y), gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    }
+    await this.uploadTurn();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    tex.width = width;
+    tex.height = height;
+    tex.srgb = srgb;
+    return tex;
+  }
+
+  /** A band's turn: one at a time, and UPLOAD_BUDGET ms of them per frame; the next ones wait for the next frame. */
+  uploadTurn() {
+    return (this.uploads = (this.uploads ?? Promise.resolve()).then(async () => {
+      if (performance.now() - (this.uploadFrame ?? -Infinity) < UPLOAD_BUDGET) return;
+      await new Promise(resolve => {  // the next frame (a hidden page has none: half a tenth of a second at most)
+        const timer = setTimeout(resolve, 50);
+        globalThis.requestAnimationFrame?.(() => { clearTimeout(timer); resolve(); });
+      });
+      this.uploadFrame = performance.now();
+    }));
+  }
+
+  /** Whether the browser uploads a band of an image right (rows skipped in the source): checked once, on the GPU. */
+  async bandSupport() {
+    try {
+      const gl = this.gl;
+      const data = new ImageData(new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255]), 1, 4);
+      const bitmap = await createImageBitmap(data, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 4);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 2);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 2, 1, 2, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      bitmap.close?.();
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const px = new Uint8Array(16);
+      gl.readPixels(0, 0, 1, 4, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      gl.deleteTexture(tex);
+      return String([...px]) === String([0, 0, 0, 0, 0, 0, 0, 0, 70, 80, 90, 255, 100, 110, 120, 255]);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -1132,7 +1217,7 @@ export class SkinEngine {
         const root = byName.weapon ? mulColumns(wpn, invertRigid(byName.weapon)) : null;
         const sk = anim.weaponSkin;
         const out = new Float32Array(sk.bones.length * 16);
-        sk.bones.forEach((b, i) => out.set(root && byName[b] ? mulColumns(mulColumns(root, byName[b]), rowsToColumns(sk.inverseBind[i])) : rigid, i * 16));
+        sk.bones.forEach((b, i) => out.set(root && byName[b] ? mulColumns(mulColumns(root, byName[b]), inverseBind(sk)[i]) : rigid, i * 16));
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, anim.weaponBones);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sk.bones.length * 4, 1, gl.RGBA, gl.FLOAT, out);
@@ -1147,7 +1232,7 @@ export class SkinEngine {
       const skinOf = i => {
         if (skin[i] !== undefined) return skin[i];
         const b = sk.bones[i];
-        if (byName[b]) skin[i] = mulColumns(byName[b], rowsToColumns(sk.inverseBind[i]));
+        if (byName[b]) skin[i] = mulColumns(byName[b], inverseBind(sk)[i]);
         else {
           let a = sk.parents[i];
           while (a >= 0 && !byName[sk.bones[a]]) a = sk.parents[a];
