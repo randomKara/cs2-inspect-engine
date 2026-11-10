@@ -3,7 +3,8 @@ item being inspected), the "vanity" maps. Each one's reflection probe (env_cubem
 Source2Viewer decodes to an equirectangular HDR image) becomes:
 
     environments/index.json          {name: {displayName, image, env, levels}}
-    environments/<name>.jpg          the background: the game's view from the scene's inspect camera
+    environments/<name>.jpg|webm|mp4 the background: the game's view from the scene's inspect camera, filmed
+                                     (imageKind "flat": a picture and a video loop the page shows), else
                                      (imageKind "photo", captured in CS2), else the probe tone mapped
                                      (imageKind "panorama", equirectangular)
     environments/<name>-thumb.jpg    a small one, for pickers
@@ -14,6 +15,7 @@ The image's centre faces the camera, its top is up. See docs/data-format.md.
 """
 
 import glob
+import shutil
 import json
 import os
 
@@ -121,7 +123,22 @@ def build(vpk_dir, work_dir, out_dir, log=print):
         # best: a 360° panorama stitched from views taken in the game (golden/capture_pano.py,
         # golden/stitch_pano.py: <work>/scene_panos/<package>.jpg), clean (no particles) and whole
         pano = os.path.join(work_dir, "scene_panos", package + ".jpg")
-        if os.path.exists(pano):
+        # best: the scene filmed in the game from its inspect camera, alive (golden/capture_scene.py,
+        # then a seamless loop: <work>/scene_videos/<package>.jpg|webm|mp4), shown by the page
+        filmed = os.path.join(work_dir, "scene_videos", package)
+        video = None
+        if os.path.exists(filmed + ".jpg"):
+            image = Image.open(filmed + ".jpg").convert("RGB")
+            image.save(os.path.join(target, f"{name}.jpg"), quality=86, progressive=True)
+            w, h = image.size
+            image.crop(((w - h) // 2, 0, (w + h) // 2, h)).resize((96, 96), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+            video = {}
+            for ext in ("webm", "mp4"):
+                if os.path.exists(f"{filmed}.{ext}"):
+                    shutil.copyfile(f"{filmed}.{ext}", os.path.join(target, f"{name}.{ext}"))
+                    video[ext] = f"environments/{name}.{ext}"
+            kind = "flat"
+        elif os.path.exists(pano):
             image = Image.open(pano).convert("RGB")
             image.save(os.path.join(target, f"{name}.jpg"), quality=88)
             w, h = image.size
@@ -144,6 +161,8 @@ def build(vpk_dir, work_dir, out_dir, log=print):
                 f.write(level.astype(np.float16).tobytes())
         index[name] = {"displayName": display, "image": f"environments/{name}.jpg", "imageKind": kind, "thumb": f"environments/{name}-thumb.jpg",
                        "env": f"environments/{name}.bin", "levels": [list(level.shape[1::-1]) for level in levels]}
+        if video:
+            index[name]["video"] = video
         log(f"environment {name}: {display}")
     with open(os.path.join(target, "index.json"), "w") as f:
         json.dump(index, f, separators=(",", ":"))

@@ -62,6 +62,8 @@ class SkinViewer extends HTMLElement {
     root.innerHTML = `<style>
       :host { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; touch-action: none; }
       canvas, .backdrop { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      .backdrop { overflow: hidden; }
+      .backdrop > img, .backdrop > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       canvas { cursor: grab; }
       canvas:active { cursor: grabbing; }
     </style><div class="backdrop" part="backdrop"></div><canvas part="canvas"></canvas>`;
@@ -310,9 +312,48 @@ class SkinViewer extends HTMLElement {
     const value = this.getAttribute("background");
     const css = backgroundCss(value);
     this.backdrop.style.background = css ?? "transparent";
+    this.showScene(css === null ? value : null);
     if (!this.engine) return;
     this.engine.setBackdrop(backgroundColors(value));
     this.engine.setEnvironment(css === null ? value : null).catch(error => this.dispatchEvent(new CustomEvent("skin-error", { detail: error })));
+  }
+
+  /**
+   * A scene filmed in the game ("flat" in environments/index.json): its picture behind the canvas
+   * at once, then its video loop once it can play (paused while the viewer is off screen; not
+   * loaded when the visitor asks for less motion or to save data). The engine takes its light.
+   */
+  async showScene(name) {
+    const token = (this.sceneToken = (this.sceneToken ?? 0) + 1);
+    const assets = this.getAttribute("assets") ?? "assets/";
+    this.sceneIndex ??= fetch(`${assets}environments/index.json`).then(r => r.json()).catch(() => ({}));
+    const entry = name ? (await this.sceneIndex)[name] : null;
+    if (token !== this.sceneToken) return;
+    this.backdrop.replaceChildren();
+    this.sceneObserver?.disconnect();
+    if (!entry || entry.imageKind !== "flat") return;
+    const img = document.createElement("img");
+    img.src = assets + entry.image;
+    img.alt = "";
+    img.decoding = "async";
+    this.backdrop.append(img);
+    const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches || navigator.connection?.saveData;
+    if (!entry.video || calm) return;
+    const video = document.createElement("video");
+    Object.assign(video, { muted: true, loop: true, playsInline: true, autoplay: true, preload: "auto", poster: img.src });
+    video.setAttribute("muted", "");
+    for (const [type, file] of [["video/webm", entry.video.webm], ["video/mp4", entry.video.mp4]]) {
+      if (!file) continue;
+      const source = document.createElement("source");
+      source.type = type;
+      source.src = assets + file;
+      video.append(source);
+    }
+    video.addEventListener("playing", () => { if (token === this.sceneToken) img.remove(); }, { once: true });
+    this.backdrop.append(video);
+    // off screen: paused (a page full of viewers decodes only what is seen)
+    this.sceneObserver = new IntersectionObserver(([e]) => (e.isIntersecting ? video.play().catch(() => {}) : video.pause()));
+    this.sceneObserver.observe(this);
   }
 
   resize() {

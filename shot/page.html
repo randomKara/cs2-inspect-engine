@@ -63,7 +63,16 @@
     if (engine.gl.isContextLost() || engine.gl.getError() === engine.gl.CONTEXT_LOST_WEBGL) throw new Error("WebGL context lost");
     if (!params.scene && isBlank(engine.gl, params.background)) throw new Error("WebGL context lost (blank render)");
     let out = canvas;
-    if (params.backdrop) {  // a preset background: painted under the render on a 2D canvas
+    const sceneEntry = params.scene ? (await engine.fetchJson("environments/index.json"))[params.scene] : null;
+    if (sceneEntry?.imageKind === "flat") {  // a scene filmed in the game: its picture under the render, covering the canvas
+      const picture = await createImageBitmap(await (await engine.fetchOk(sceneEntry.image)).blob());
+      out = document.createElement("canvas");
+      out.width = canvas.width; out.height = canvas.height;
+      const ctx = out.getContext("2d");
+      const k = Math.max(out.width / picture.width, out.height / picture.height);
+      ctx.drawImage(picture, (out.width - picture.width * k) / 2, (out.height - picture.height * k) / 2, picture.width * k, picture.height * k);
+      ctx.drawImage(canvas, 0, 0);
+    } else if (params.backdrop) {  // a preset background: painted under the render on a 2D canvas
       out = document.createElement("canvas");
       out.width = canvas.width; out.height = canvas.height;
       const ctx = out.getContext("2d");

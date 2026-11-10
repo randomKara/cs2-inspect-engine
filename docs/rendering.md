@@ -170,12 +170,15 @@ Gloves, display items and agents are not fitted yet. Same shader, same cost: no 
 The StatTrak display: its self-illumination x2.5 (`STATTRAK_GLOW`), as bright as the game's digits
 with its bloom (measured on a capture); no bloom pass, to stay fast.
 
-Scenes: each vanity map captured all round in the game from its inspect camera
-(`golden/capture_pano.py`: 42 views, particles off so no frozen rain, the console's state checked
-on screen) and stitched (`golden/stitch_pano.py`: known directions, exposure gains fitted on the
-overlaps, bicubic) into an 8192x4096 panorama (the views hold about 6,500 pixels round),
-`imageKind` "panorama", drawn sharp (mipmapped, no blur; scaled down on GPUs below 8192). The
-scene stays still while the item turns, as in the game (`uSkyTurn` can turn it, unused).
+Scenes: each vanity map is filmed in the game from its inspect camera, with the game's field
+of view, everything on (rain, the passing train, clouds): `golden/capture_scene.py` puts the view
+there, the screen is filmed 40 s and a 12 s seamless loop is cut (1 s cross-fade), WebM (VP9) and
+MP4 (H.264), plus its first frame. `imageKind` "flat": `<skin-viewer>` shows the picture behind
+the canvas at once and the video once it plays (paused off screen, not loaded under
+prefers-reduced-motion or Save-Data); the engine only takes the scene's light (its probe). About
+2 MB a scene instead of an 8192-pixel texture: switching is instant. Panoramas
+(`capture_pano.py`, `stitch_pano.py`) showed what the vanity maps never show (a wide view reveals
+unfinished sets: Overpass's sky) and ghosted what moves; they remain for other uses.
 
 ## Stickers (csgo_weapon F_STICKERS)
 

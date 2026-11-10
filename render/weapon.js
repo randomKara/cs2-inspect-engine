@@ -881,7 +881,7 @@ export class WeaponRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const map = this.envMap;
     const crop = camera.crop ? [camera.crop.x, camera.crop.y, camera.crop.zoom] : [0, 0, 1];
-    if (map) {
+    if (map && map.image) {  // a flat scene's picture is behind the canvas (the page draws it)
       this.sky ??= compileProgram(gl, SKY_VERTEX, SKY_FRAGMENT, "sky");
       gl.useProgram(this.sky.program);
       gl.disable(gl.DEPTH_TEST);

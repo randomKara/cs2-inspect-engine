@@ -1046,11 +1046,14 @@ export class SkinEngine {
     const index = await this.fetchJson("environments/index.json");
     const entry = index[name];
     if (!entry) throw new Error(`unknown environment "${name}"`);
+    // a "flat" scene (filmed in the game: an image and a video loop) is shown by the page behind the
+    // canvas (<skin-viewer>'s backdrop); the engine only takes its light. Others draw their image.
+    const flat = entry.imageKind === "flat";
     const map = await this.cached(`env:${name}`, async () => {
       const [bin, bitmap] = await Promise.all([
         this.fetchOk(entry.env).then(r => r.arrayBuffer()),
-        // a panorama wider than the GPU takes (8192: some phones stop at 4096) is scaled down
-        this.fetchOk(entry.image).then(r => r.blob()).then(async b => {
+        flat ? null : this.fetchOk(entry.image).then(r => r.blob()).then(async b => {
+          // a panorama wider than the GPU takes (8192: some phones stop at 4096) is scaled down
           const max = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
           const bitmap = await createImageBitmap(b);
           if (bitmap.width <= max) return bitmap;
@@ -1066,8 +1069,8 @@ export class SkinEngine {
         return { data, width, height };
       });
       const photo = entry.imageKind === "photo";
-      return { env: createMipChainTexture(this.gl, levels), image: createTexture(this.gl, bitmap, { srgb: false, mipmaps: true }),
-        levels: levels.length, photo, imageAspect: bitmap.width / bitmap.height };
+      return { env: createMipChainTexture(this.gl, levels), image: bitmap ? createTexture(this.gl, bitmap, { srgb: false, mipmaps: true }) : null,
+        levels: levels.length, photo, flat, imageAspect: bitmap ? bitmap.width / bitmap.height : 16 / 9 };
     });
     this.renderer.envMap = map;
     this.render();

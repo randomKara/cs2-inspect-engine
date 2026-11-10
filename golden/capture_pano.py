@@ -17,7 +17,14 @@ import json, math, os, subprocess, sys, time
 
 
 def x(*a): subprocess.run(["xdotool", *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-def win(): return subprocess.run(["xdotool", "search", "--class", "cs2"], capture_output=True, text=True).stdout.split()[-1]
+def win():
+    """The game's window id (a map load can hide it for a moment: retried for 20 s)."""
+    for _ in range(20):
+        ids = subprocess.run(["xdotool", "search", "--class", "cs2"], capture_output=True, text=True).stdout.split()
+        if ids:
+            return ids[-1]
+        time.sleep(1)
+    raise RuntimeError("CS2 window not found")
 # The console key toggles it: a refused command or a map load can leave it open, and a blind
 # toggle then shoots the console into the views. Its state is read on the screen instead: the
 # "CONSOLE" label of its title bar, compared with a template (CONSOLE_TPL: a 140x16 crop at

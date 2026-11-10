@@ -47,6 +47,7 @@ const STATIC = { "/viewer/": ROOT, "/render/": ROOT, "/core/": ROOT, "/examples/
 const TYPES = {
   ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".webp": "image/webp",
   ".glb": "model/gltf-binary", ".frag": "text/plain", ".f16": "application/octet-stream", ".css": "text/css",
+  ".jpg": "image/jpeg", ".png": "image/png", ".bin": "application/octet-stream", ".webm": "video/webm", ".mp4": "video/mp4",
 };
 const FORMATS = { webp: "image/webp", png: "image/png", jpeg: "image/jpeg", jpg: "image/jpeg" };
 
@@ -313,12 +314,23 @@ async function serveStatic(req, res, path) {
     // 5 minutes; code on every load, so an update reaches pages as soon as they reload.
     const immutable = /\/(textures|meshes)\//.test(file);
     const code = /\.(js|mjs|html)$/.test(file);
-    res.writeHead(200, {
+    const headers = {
       "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
-      "Content-Length": info.size,
       "Access-Control-Allow-Origin": "*",
+      "Accept-Ranges": "bytes",
       "Cache-Control": immutable ? "public, max-age=31536000, immutable" : code ? "no-cache" : "public, max-age=300",
-    });
+    };
+    // byte ranges: Safari plays a video only through them (a scene's loop)
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
+      if (start > end || start >= info.size) return send(res, 416, "", "text/plain", { "Content-Range": `bytes */${info.size}` });
+      res.writeHead(206, { ...headers, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${info.size}` });
+      createReadStream(file, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, { ...headers, "Content-Length": info.size });
     createReadStream(file).pipe(res);
   } catch {
     send(res, 404, "not found", "text/plain");
