@@ -27,9 +27,11 @@ The rest of the speed comes from the files:
 | | |
 |---|---|
 | Meshes | Only positions, normals, tangents, UVs; normals and tangents as bytes (KHR_mesh_quantization). AK-47 legacy: 0.8 MB. |
-| Textures | WebP, each in two sizes (≤2048 and ≤1024). Lossless when it costs at most 1.3× the lossy size (masks), lossy otherwise. |
+| Textures | WebP, each in three sizes (≤2048, ≤1024, ≤512). Lossless when it costs at most 1.3× the lossy size (masks), lossy otherwise, then with an AVIF copy (about 40 % smaller, channels not subsampled) used where the browser decodes it exactly. |
 | Names | Content hashes: textures and meshes can be cached forever; textures shared by paints (wear, grunge) are downloaded once. |
-| Progressive | A first version with 1024 textures and composites, then the full resolution in the background (desktop). Phones and low-memory devices stay at 1024. |
+| Progressive | A first picture from the 512 textures (a sixteenth of the bytes of the full ones), then the device's resolution in the background: 2048 on desktops, 1024 on phones and low-memory devices. |
+| At once | When an item is asked for, everything it needs is requested together (meshes, textures, composite programs, hands, inspect clip), not one step after another; shaders compile aside (KHR_parallel_shader_compile) while files download. |
+| Transfer | The server compresses meshes, animations, JSON and code (Brotli) and answers 304 to a page that comes back. |
 | Lighting | Analytic spherical-Gaussian lights: no environment map to download or prefilter. |
 | Drawing | On demand only (a change or a camera move), never in a loop. |
 

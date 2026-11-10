@@ -2,7 +2,7 @@
 # Builds the engine's asset folder from a CS2 install, in two Docker containers:
 # the Python pipeline (meshes, textures, paints) and shaderdump (.NET, composite shaders).
 #
-#   CS2_DIR=~/cs2 VRF_DIR=~/vrf ./pipeline/build.sh [all|assets|shaders|environments] [--weapons a,b] [--paints a,b]
+#   CS2_DIR=~/cs2 VRF_DIR=~/vrf ./pipeline/build.sh [all|assets|shaders|environments|variants] [--weapons a,b] [--paints a,b]
 #
 # CS2_DIR   CS2 install (the folder that contains game/csgo)
 # VRF_DIR   folder holding Source2Viewer-CLI (https://github.com/ValveResourceFormat/ValveResourceFormat/releases)
@@ -69,4 +69,9 @@ fi
 
 if [[ "$step" == all || "$step" == assets ]]; then
   python_step build --game /game --work /work --out /out "$@"
+fi
+
+if [[ "$step" == variants ]]; then
+  # Completes an asset folder built before the tiny size and the AVIF copies existed (from the work folder).
+  python_step variants --work /work --out /out "$@"
 fi

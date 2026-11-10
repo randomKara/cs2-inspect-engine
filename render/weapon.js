@@ -865,6 +865,11 @@ export class WeaponRenderer {
     this.environment = structuredClone(ENVIRONMENT);
   }
 
+  /** Resolves once the shading program is compiled (drawing before that waits for it, blocking). */
+  ready() {
+    return this.program.ready();
+  }
+
   /**
    * @param {Array} parts      [{ primitive, textures: {albedo, roughMetal, normal, occlusion}, roughMetalSrgb,
    *                             normalSrgb, occlusionSrgb, layout, sheenScale, pearlescentScale, iridescence }]

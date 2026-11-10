@@ -9,6 +9,12 @@ export function createContext(canvas, { alpha = true, antialias = true, preserve
   return gl;
 }
 
+/**
+ * Compiles and links a program: { program, uniforms, ready() }. The calls return at once and
+ * the driver compiles aside: `await ready()` waits for it without freezing the page (a large
+ * shader takes up to seconds on some drivers; KHR_parallel_shader_compile), and rejects on a
+ * compile error. Reading `uniforms` before that waits for the compilation, blocking.
+ */
 export function compileProgram(gl, vertexSource, fragmentSource, label = "program") {
   const shader = (type, source) => {
     const s = gl.createShader(type);
@@ -22,13 +28,31 @@ export function compileProgram(gl, vertexSource, fragmentSource, label = "progra
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = [gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(program)].filter(Boolean).join("\n");
-    throw new Error(`${label}: shader compilation failed\n${log}`);
-  }
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  return { program, uniforms: uniformLocations(gl, program) };
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
+  let uniforms = null;
+  const finish = () => {
+    if (uniforms) return uniforms;
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      const log = [gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(program)].filter(Boolean).join("\n");
+      throw new Error(`${label}: shader compilation failed\n${log}`);
+    }
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return (uniforms = uniformLocations(gl, program));
+  };
+  return {
+    program,
+    get uniforms() { return finish(); },
+    ready() {
+      return new Promise((resolve, reject) => {
+        const poll = () => {
+          if (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) && !gl.isContextLost()) return setTimeout(poll, 4);
+          try { finish(); resolve(); } catch (error) { reject(error); }
+        };
+        poll();
+      });
+    },
+  };
 }
 
 function uniformLocations(gl, program) {

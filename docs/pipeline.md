@@ -55,8 +55,10 @@ export CS2_DIR=~/cs2 VRF_DIR=~/vrf            # WORK_DIR=./work OUT_DIR=./assets
    matched with its material through the model's draw calls (index counts must agree),
    re-written as a compact `.glb`.
 5. **Textures** (`textures.py`): every referenced texture extracted raw (`--texture_decode_flags
-   none`: channels as the shader reads them), written as WebP in two sizes, or as half
-   floats for HDR maps.
+   none`: channels as the shader reads them), written as WebP in three sizes (2048, 1024, 512),
+   with an AVIF copy of each when the texture is stored lossy, or as half floats for HDR maps.
+   `build.sh variants` adds the sizes and copies an older asset folder lacks, from the work
+   folder, and rewrites the references in the JSON files (no game install needed).
 6. **JSON**: `paints/`, `weapons/`, `index.json`.
 
 A paint or weapon the pipeline cannot read is skipped with a message; the build goes on.

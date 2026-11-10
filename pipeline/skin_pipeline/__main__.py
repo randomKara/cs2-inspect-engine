@@ -4,11 +4,12 @@
                                     [--stickers all|ids] [--only-stickers] [--only-thumbs]
     python -m skin_pipeline shaders --name NAME --dump DIR --combos FILE --vfx FILE --out DIR
     python -m skin_pipeline environments --game DIR --work DIR --out DIR
+    python -m skin_pipeline variants --work DIR --out DIR [--workers N]
 """
 
 import argparse
 
-from . import environments, shaders
+from . import environments, shaders, textures
 from .build import Build
 
 
@@ -41,6 +42,11 @@ def main():
     e.add_argument("--work", required=True)
     e.add_argument("--out", required=True)
 
+    v = sub.add_parser("variants", help="complete an asset folder: the textures' missing sizes and AVIF copies")
+    v.add_argument("--work", required=True)
+    v.add_argument("--out", required=True)
+    v.add_argument("--workers", type=int, default=4)
+
     args = parser.parse_args()
     split = lambda v: [x for x in v.split(",") if x] if v else None
     if args.command == "build":
@@ -48,6 +54,9 @@ def main():
         Build(args.game, args.work, args.out, max_texture=args.max_texture).run(
             split(args.weapons), split(args.paints), sticker_ids=ids, only_stickers=args.only_stickers, agent_names=split(args.agents),
             inspect_clips=args.inspects, only_thumbs=args.only_thumbs)
+    elif args.command == "variants":
+        store = textures.TextureStore(None, args.work, args.out, workers=args.workers)
+        textures.relink(args.out, store.add_variants())
     elif args.command == "environments":
         environments.build(f"{args.game}/game/csgo", args.work, args.out)
     else:

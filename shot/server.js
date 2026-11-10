@@ -24,10 +24,12 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlib, gzip } from "node:zlib";
 import { chromium } from "playwright-core";
 import { BACKGROUNDS } from "../viewer/backgrounds.js";
 
@@ -45,7 +47,7 @@ const GPU_ARGS = {
 
 const STATIC = { "/viewer/": ROOT, "/render/": ROOT, "/core/": ROOT, "/examples/": ROOT, "/preview/": ROOT, "/shot/": ROOT, "/assets/": ASSETS_DIR };
 const TYPES = {
-  ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".webp": "image/webp",
+  ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".webp": "image/webp", ".avif": "image/avif",
   ".glb": "model/gltf-binary", ".frag": "text/plain", ".f16": "application/octet-stream", ".css": "text/css",
   ".jpg": "image/jpeg", ".png": "image/png", ".bin": "application/octet-stream", ".webm": "video/webm", ".mp4": "video/mp4",
 };
@@ -296,6 +298,28 @@ function send(res, status, body, type, headers = {}) {
   res.end(body);
 }
 
+const COMPRESSIBLE = new Set([".js", ".html", ".json", ".css", ".frag", ".glb", ".bin", ".f16"]);
+const COMPRESSORS = {
+  br: data => promisify(brotliCompress)(data, { params: { [zlib.BROTLI_PARAM_QUALITY]: 9, [zlib.BROTLI_PARAM_SIZE_HINT]: data.length } }),
+  gzip: data => promisify(gzip)(data, { level: 7 }),
+};
+const compressing = new Map();  // file version -> the compression under way (asked once)
+
+/** A file compressed (br | gzip): from the cache folder, else compressed now and stored there. */
+function compressed(file, info, encoding) {
+  const key = createHash("sha1").update(`${file}:${info.size}:${info.mtimeMs}`).digest("hex") + "." + encoding;
+  const stored = join(CACHE_DIR, "static", key);
+  if (!compressing.has(key)) {
+    compressing.set(key, readFile(stored).catch(async () => {
+      const body = await COMPRESSORS[encoding](await readFile(file));
+      // written beside, then renamed: a reader never sees half a file
+      mkdir(dirname(stored), { recursive: true }).then(() => writeFile(stored + ".tmp", body)).then(() => rename(stored + ".tmp", stored)).catch(() => {});
+      return body;
+    }).finally(() => setTimeout(() => compressing.delete(key), 60_000)));  // kept a minute in memory, then read from disk
+  }
+  return compressing.get(key);
+}
+
 async function serveStatic(req, res, path) {
   const prefix = Object.keys(STATIC).find(p => path.startsWith(p));
   if (!prefix) return send(res, 404, "not found", "text/plain");
@@ -314,11 +338,13 @@ async function serveStatic(req, res, path) {
     // 5 minutes; code on every load, so an update reaches pages as soon as they reload.
     const immutable = /\/(textures|meshes)\//.test(file);
     const code = /\.(js|mjs|html)$/.test(file);
+    // a validator on everything: a page that comes back revalidates (304) instead of downloading again
+    const etag = `"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}"`;
     const headers = {
       "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
       "Access-Control-Allow-Origin": "*",
-      "Accept-Ranges": "bytes",
       "Cache-Control": immutable ? "public, max-age=31536000, immutable" : code ? "no-cache" : "public, max-age=300",
+      ETag: etag,
     };
     // byte ranges: Safari plays a video only through them (a scene's loop)
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
@@ -326,11 +352,31 @@ async function serveStatic(req, res, path) {
       const start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
       const end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
       if (start > end || start >= info.size) return send(res, 416, "", "text/plain", { "Content-Range": `bytes */${info.size}` });
-      res.writeHead(206, { ...headers, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${info.size}` });
+      res.writeHead(206, { ...headers, "Accept-Ranges": "bytes", "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${info.size}` });
       createReadStream(file, { start, end }).pipe(res);
       return;
     }
+    // Meshes, animations, descriptions and code compress well (a mesh to 40 %, an inspect animation
+    // to a quarter); images and videos already are. Compressed once, kept in the cache folder.
+    const accepts = String(req.headers["accept-encoding"] ?? "");
+    const encoding = !COMPRESSIBLE.has(extname(file)) || info.size < 1024 ? null : /\bbr\b/.test(accepts) ? "br" : /\bgzip\b/.test(accepts) ? "gzip" : null;
+    if (encoding) {
+      headers.ETag = `"${etag.slice(1, -1)}-${encoding}"`;
+      headers.Vary = "Accept-Encoding";
+    } else {
+      headers["Accept-Ranges"] = "bytes";
+    }
+    if (String(req.headers["if-none-match"] ?? "").split(/\s*,\s*/).includes(headers.ETag)) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    if (encoding) {
+      const body = await compressed(file, info, encoding);
+      res.writeHead(200, { ...headers, "Content-Encoding": encoding, "Content-Length": body.length });
+      return res.end(req.method === "HEAD" ? undefined : body);
+    }
     res.writeHead(200, { ...headers, "Content-Length": info.size });
+    if (req.method === "HEAD") return res.end();
     createReadStream(file).pipe(res);
   } catch {
     send(res, 404, "not found", "text/plain");

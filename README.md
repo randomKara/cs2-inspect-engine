@@ -71,7 +71,9 @@ npm test
 
 Any static web server can host `core/`, `render/`, `viewer/` and `assets/` if you do not
 need screenshots. Asset files are named by content: serve `assets/textures` and
-`assets/meshes` with a long cache lifetime.
+`assets/meshes` with a long cache lifetime, and compress `.glb`, `.bin`, `.json` and `.js`
+(Brotli or gzip: a mesh shrinks to 40 %, an inspect animation to a quarter). `shot/server.js`
+does both, and answers 304 to a page that comes back.
 
 ## Status
 

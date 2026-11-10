@@ -77,8 +77,9 @@ engine.render();
 ```
 
 `create(canvas, options)` options: `assets`, `quality` (`auto` | `high` | `low`),
-`progressive` (default `true`), `onUpgrade(item)`,
-`preserveDrawingBuffer`.
+`progressive` (default `true`: a first picture from the 512 textures, then the device's
+quality), `onUpgrade(item)`, `avif` (`false`: WebP files only), `preserveDrawingBuffer`
+(the `<skin-viewer>` element does not keep its frames: use its `snapshot()`).
 
 | Member | |
 |---|---|
@@ -147,6 +148,10 @@ open CORS, so a page anywhere can embed the viewer from it, and `/preview/` (the
 redirects there): a one-page demo with an item box (weapons, knives, gloves, charms), finish,
 pattern, float, an inspect-link field and a link to the same view rendered by `/v1/shot`. Its
 state is in the URL (`/preview/?weapon=…&paint=…&seed=…&wear=…`), so a view can be shared.
+
+Static files are sent compressed (Brotli, else gzip: code, JSON, meshes, animations; kept in
+`CACHE_DIR/static`) and carry an `ETag`: textures and meshes are immutable, the rest is
+revalidated (304) instead of downloaded again.
 
 ### The preview in an iframe
 

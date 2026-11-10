@@ -12,7 +12,7 @@ assets/
   weapons/<item>.json       e.g. weapons/weapon_ak47.json, weapons/sporty_gloves.json, weapons/kc_db_8ball.json
   paints/<paint>.json       e.g. paints/aq_oiled.json
   meshes/<hash>.glb
-  textures/<hash>-<size>.webp | textures/<hash>-<size>.f16
+  textures/<hash>-<size>.webp | .avif | textures/<hash>-<size>.f16
   shaders/<shader>/index.json         one folder per composite shader: csgo_customweapon, csgo_customglove
   shaders/<shader>/<static combo id>.frag
 ```
@@ -59,13 +59,19 @@ Anywhere in weapon and paint files, a texture is an object:
 
 ```json
 { "texture": "materials/.../oiled_psd_9f35e709.vtex", "url": "textures/491d88552cd6c530-2048.webp",
-  "small": "textures/491d88552cd6c530-1024.webp", "width": 2048, "height": 2048 }
+  "small": "textures/491d88552cd6c530-1024.webp", "tiny": "textures/491d88552cd6c530-512.webp",
+  "avif": true, "width": 2048, "height": 2048 }
 ```
 
 `texture` is the game's resource name (for reference). `average` is the average color the game
 stores in the texture (read by shaders as `TextureAverageColor`). `url` is the full-size file (at most
-2048 pixels), `small` a copy at most 1024 pixels (absent when the texture is already that
-small). Channels are stored raw, exactly as the shaders read them: a normal map holds its
+2048 pixels), `small` a copy at most 1024 pixels and `tiny` one at most 512 (each absent when
+the texture is already that small): the engine paints a first picture from the tiny files (a
+sixteenth of the bytes), then loads the size the device shows (small on phones). `avif: true`:
+each of these files has an AVIF copy beside it (same name, `.avif`), about 40 % smaller and
+without WebP's chroma subsampling; the engine asks for it where the browser decodes AVIF
+exactly (checked on a real decode, colors under alpha 0 included), else for the WebP. Textures
+stored lossless (masks, flat colors) have none. Channels are stored raw, exactly as the shaders read them: a normal map holds its
 hemi-octahedral `rg`, a packed texture its packed channels.
 
 HDR textures (position maps) have `"format": "rgb16f"`: `url` is then raw little-endian

@@ -20,6 +20,9 @@ import { lookAt, multiply, perspective, vec3 } from "./math.js";
 import { LIQUID_DEFAULTS, LIQUID_SCALARS, WeaponRenderer } from "./weapon.js";
 import { GAME_RIGS } from "./game-lights.js";
 
+// An 8x8 AVIF for avifSupport(): its left half (200, 100, 50) with alpha 0, its right half (10, 220, 120) opaque.
+const AVIF_PROBE = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUEAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAHJAAAAPQACAAAAAQAAAa4AAAAbAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAACAAAAAgAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBIAAAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABgbWRhdBIACgUYCL9lUDIQEMAAAQDHnk15N41ii/1kgBIACgg4CL9tAQ0GkDIvEQIjUoAA8gAAEMWySpjBmujCO5T342pifjSunObfmPOdEFEtTkXbc+dhwF+p0GI=";
+
 /** Picks texture and composite sizes for the device. */
 function defaultQuality() {
   const small = typeof matchMedia === "function" && matchMedia("(max-width: 800px)").matches;
@@ -505,7 +508,8 @@ export class SkinEngine {
    * @param {object} options
    *   assets:  base URL of the asset folder (ends with "/")
    *   quality: "high" (2048 composites) | "low" (1024 and small textures) | "auto"
-   *   progressive: show a "low" version first, then upgrade to the target quality (default true)
+   *   progressive: show a first version painted with the 512 textures, then the target quality (default true)
+   *   avif: false never asks for the textures' AVIF copies (default: where the browser decodes them exactly)
    *   onUpgrade: called when the upgraded version is on screen
    *   preserveDrawingBuffer: keep the frame for screenshots
    */
@@ -526,7 +530,8 @@ export class SkinEngine {
     this.assets = options.assets ?? "assets/";
     this.targetQuality = options.quality && options.quality !== "auto" ? options.quality : defaultQuality();
     this.progressive = options.progressive !== false;
-    this.quality = this.progressive ? "low" : this.targetQuality;
+    // progressive: a first picture from the 512 textures (a sixteenth of the full ones to download), then the target
+    this.quality = this.progressive ? "tiny" : this.targetQuality;
     this.onUpgrade = options.onUpgrade ?? null;
     this.gl = createContext(canvas, { preserveDrawingBuffer: !!options.preserveDrawingBuffer });
     this.renderer = new WeaponRenderer(this.gl);
@@ -551,6 +556,7 @@ export class SkinEngine {
     this.gameGain = null;
     this.item = null;
     this.clock = null;  // seconds, for things that move by themselves (liquids); null: still
+    this.avif = options.avif === false ? Promise.resolve(false) : this.avifSupport();
   }
 
   // -- loading ------------------------------------------------------------------------------
@@ -577,10 +583,15 @@ export class SkinEngine {
   fetchJson(path) { return this.cached(`json:${path}`, () => this.fetchOk(path).then(r => r.json())); }
   fetchText(path) { return this.cached(`text:${path}`, () => this.fetchOk(path).then(r => r.text())); }
 
-  /** GL texture of a texture reference ({url, small}), decoded off the main thread. */
+  /**
+   * GL texture of a texture reference ({ url, small, tiny, avif }), decoded off the main thread.
+   * The file follows the quality: "tiny" (512, a first picture), "low" (1024) or "high"; full: the
+   * largest whatever the quality.
+   */
   texture(ref, srgb, full = false) {
     if (!ref?.url) return Promise.resolve(null);
-    const path = this.quality === "low" && ref.small && !full ? ref.small : ref.url;
+    const quality = full ? "high" : this.quality;
+    const path = (quality === "tiny" && (ref.tiny ?? ref.small)) || (quality !== "high" && ref.small) || ref.url;
     const key = `${path}:${srgb ? "srgb" : "linear"}`;
     if (!this.textures.has(key)) {
       const promise = this.decode(ref, path, srgb);
@@ -591,12 +602,41 @@ export class SkinEngine {
   }
 
   async decode(ref, path, srgb) {
+    // the AVIF copy where the texture has one and this browser decodes AVIF exactly (about 40 % smaller)
+    if (ref.avif && await this.avif) path = path.replace(/\.webp$/, ".avif");
     const res = await this.fetchOk(path);
     if (ref.format === "rgb16f") return createHalfFloatTexture(this.gl, new Uint16Array(await res.arrayBuffer()), ref.width, ref.height);
     const bitmap = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     const tex = createTexture(this.gl, bitmap, { srgb });
     bitmap.close?.();
     return tex;
+  }
+
+  /**
+   * Whether this browser decodes AVIF as the engine needs it: through createImageBitmap, the
+   * colors kept where alpha is 0 (textures carry data in alpha). Checked on a real decode, read
+   * back from the GPU: a browser without AVIF, or one that premultiplies, gets the WebP files.
+   */
+  async avifSupport() {
+    try {
+      const gl = this.gl;
+      const blob = new Blob([Uint8Array.from(atob(AVIF_PROBE), c => c.charCodeAt(0))], { type: "image/avif" });
+      const bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+      const tex = createTexture(gl, bitmap, { mipmaps: false });
+      bitmap.close?.();
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const px = new Uint8Array(8 * 4);
+      gl.readPixels(0, 2, 8, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      gl.deleteTexture(tex);
+      const near = (i, rgba) => rgba.every((v, c) => Math.abs(px[i * 4 + c] - v) <= 8);
+      return near(1, [200, 100, 50, 0]) && near(6, [10, 220, 120, 255]);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -616,6 +656,97 @@ export class SkinEngine {
     return this.cached(`mesh:${path}`, async () => uploadGlb(this.gl, await (await this.fetchOk(path)).arrayBuffer()));
   }
 
+  /** An inspect clip's frames (the file its header names), downloaded once. */
+  clipData(path) {
+    return this.cached(`clip:${path}`, async () => new Float32Array(await (await this.fetchOk(path)).arrayBuffer()));
+  }
+
+  /**
+   * Starts the downloads painting a part will ask for (its textures, its composite programs),
+   * without waiting for them: prepare() then finds them under way instead of asking for them one
+   * step after another (each step costs a round trip to the server).
+   */
+  async warmPart(info, { paintData = null, seed = 0, wear = 0 } = {}) {
+    const quiet = promise => promise.catch(() => {});
+    const target = info.target ?? {};
+    if (info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, info.attributes)) {
+      for (const [name, srgb] of [["g_tColor", true], ["g_tMetalness", false], ["g_tNormal", false], ["g_tAmbientOcclusion", false],
+        ["g_tTintMask", false], ["g_tGlitterNormal", false], ["g_tSelfIllumMask", false], ["g_tDetail", true]]) quiet(this.texture(target[name], srgb));
+      return;
+    }
+    const style = paintData.style ?? 0;
+    const result = runRecipe(paintData.recipe, { target, attributes: { composite_inputs: info.compositeInputs }, targetAttributes: info.attributes }, { seed, wear });
+    const compositor = await this.compositor(paintData.compositeShader ?? "csgo_customweapon");
+    const shaders = compositor.index;
+    for (const pass of result.passes) {
+      const id = String(staticComboId(staticCombo(pass.values, shaders.combos), shaders.combos));
+      quiet(compositor.program(id));
+      for (const binding of shaders.programs[id]?.textures ?? []) {
+        for (const name of binding.layers ?? [binding.texture]) quiet(this.texture(pass.values[name], readsSrgb(name, style, shaders.srgbTextures, shaders.shader, pass.values)));
+      }
+    }
+    for (const name of ["g_tNormal", "g_tAmbientOcclusion"]) {
+      const slot = result.material[name];
+      if (slot?.generated === undefined) quiet(this.texture(slot?.texture ? slot : target[name], false));
+    }
+  }
+
+  /**
+   * Starts every download of a load that its arguments tell, at once: the hands (an agent's
+   * description, mesh and textures), the inspect clip, worn gloves. Nothing is awaited by the
+   * caller; load() goes through the same cached requests.
+   */
+  warm({ weapon, weaponData, variant, agent, pose, inspect, gloves, stickers, patches, keychains }) {
+    const quiet = promise => promise.catch(() => {});
+    for (const sticker of [...stickerList(stickers), ...stickerList(patches).slice(0, 3)]) {
+      quiet(this.fetchJson(`stickers/${sticker.id}.json`).then(data => {
+        for (const [name, srgb] of [["g_tColor", true], ["g_tNormalRoughness", false], ["g_tSfxMask", false], ["g_tHoloSpectrum", true], ["g_tGlitterNormal", false]]) {
+          quiet(this.texture(data.values?.[name], srgb));
+        }
+      }));
+    }
+    const charm = keychains?.[0]?.stickerId;
+    if (charm && (weaponData.keychain?.[variant] ?? weaponData.keychain?.hd)) {
+      quiet(this.fetchJson("index.json").then(async index => {
+        const name = Object.entries(index.weapons).find(([, w]) => w.charmId === charm)?.[0];
+        if (!name) return;
+        const data = await this.fetchJson(`weapons/${name}.json`);
+        const model = data.models.hd ?? Object.values(data.models)[0];
+        quiet(this.mesh(model.mesh));
+        for (const part of model.parts) quiet(this.warmPart(part));
+      }));
+    }
+    const glovesItem = weaponData.kind === "gloves";
+    const worn = gloves?.weapon && !glovesItem && (inspect || agent);
+    if (worn) {
+      quiet(Promise.all([this.fetchJson(`weapons/${gloves.weapon}.json`), gloves.paint ? this.fetchJson(`paints/${gloves.paint}.json`) : null]).then(([data, paintData]) => {
+        const model = data.models?.held ?? data.models?.hd;
+        if (!model) return;
+        quiet(this.mesh(model.mesh));
+        for (const part of model.parts) quiet(this.warmPart(part, { paintData, seed: Number(gloves.seed) || 0, wear: Number(gloves.wear) || 0 }));
+      }));
+    }
+    if (inspect) {
+      quiet(this.fetchJson("inspects/index.json").then(async index => {
+        const name = typeof inspect === "string" && index.weapons?.[weapon]?.includes(inspect) ? inspect : (await this.inspectClips(weapon))[0]?.name;
+        if (name && index.clips?.[name]) quiet(this.clipData((await this.fetchJson(index.clips[name])).data));
+      }));
+    } else if (agent && !pose) {
+      quiet(this.fetchJson("poses/index.json"));
+    }
+    if (!inspect && !agent) return;
+    // the arms of a first-person view are the named agent's, else the first agent's of the catalog
+    const agentKey = agent ? Promise.resolve(agent) : this.fetchJson("index.json").then(all => Object.entries(all.weapons).find(([, w]) => w.kind === "agent")?.[0]);
+    quiet(agentKey.then(async key => {
+      if (!key) return;
+      const model = (await this.fetchJson(`weapons/${key}.json`)).models?.[inspect ? "firstperson" : "hd"];
+      if (!model) return;
+      quiet(this.mesh(model.mesh));
+      // the agent's own gloves and hands are not drawn under other gloves (see inspectAnimation, equip)
+      for (const part of model.parts) if (!((worn || (inspect && glovesItem)) && SHARED_ARMS.test(part.material))) quiet(this.warmPart(part));
+    }));
+  }
+
   /**
    * Loads and draws an item.
    * @param {object} item { weapon, paint, seed = 0, wear = 0, variant? ("hd" | "legacy") }
@@ -624,7 +755,7 @@ export class SkinEngine {
   async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex, patches, gloves }) {
     // a new weapon or finish is shown first with its lighter textures, then upgraded (both
     // swapped in whole): it appears as soon as possible
-    if (this.progressive && this.item && (this.item.weapon !== weapon || this.item.paint !== paint)) this.quality = "low";
+    if (this.progressive && this.item && (this.item.weapon !== weapon || this.item.paint !== paint)) this.quality = "tiny";
     const [weaponData, paintData] = await Promise.all([
       weapon === "@card" ? this.cardItem(stickerList(stickers)[0])
         : weapon === "@icon" ? this.iconItem(defindex) : this.fetchJson(`weapons/${weapon}.json`),
@@ -634,6 +765,12 @@ export class SkinEngine {
     // in hands (equipped view, first-person inspect), a knife is drawn as modelled ("held")
     const chosen = (agent || inspect) && models.held ? "held" : variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
     const model = models[chosen] ?? models.hd ?? Object.values(models)[0];
+    // Everything known from here is asked for at once: the mesh, the textures and composite
+    // programs of each part, the hands and the clip. The steps below wait for them in turn.
+    if (weaponData.kind !== "agent" || agent) {
+      for (const part of model.parts) this.warmPart(part, { paintData, seed, wear }).catch(() => {});
+      this.warm({ weapon, weaponData, variant: chosen, agent, pose, inspect, gloves, stickers, patches, keychains });
+    }
     const primitives = model.primitives ?? await this.mesh(model.mesh);
 
     const parts = model.parts.map((part, i) => ({ info: part, primitive: primitives[i], textures: {} }));
@@ -667,7 +804,7 @@ export class SkinEngine {
       pendulum: weaponData.liquidPendulum ? new LiquidPendulum(weaponData.liquidPendulum) : null };
     // painted aside: the item on screen stays (and keeps moving) until this one is complete
     this.loading = item;
-    const [painted] = await Promise.all([this.prepare(item), this.prepareStickers(item)]);
+    const [painted] = await Promise.all([this.prepare(item), this.prepareStickers(item), this.renderer.ready()]);
     if (this.loading !== item || !painted) return this.item;  // a newer load took over
     this.loading = null;
     this.item = item;
@@ -773,7 +910,7 @@ export class SkinEngine {
   }
 
   /**
-   * Downloads an agent whole, at full resolution: its body and first-person arms (meshes and
+   * Downloads an agent whole, at the device's resolution: its body and first-person arms (meshes and
    * textures), so that showing it, equipped or in first person, is then immediate. Resolves when done.
    */
   preloadAgent(name) {
@@ -782,7 +919,7 @@ export class SkinEngine {
       const slots = ["g_tColor", "g_tMetalness", "g_tNormal", "g_tAmbientOcclusion", "g_tTintMask", "g_tSelfIllumMask"];
       await Promise.all(Object.values(data.models ?? {}).filter(m => m.mesh).map(m => Promise.all([
         this.mesh(m.mesh),
-        ...m.parts.flatMap(part => slots.map(k => this.texture(part.target?.[k], k === "g_tColor", true))),
+        ...m.parts.flatMap(part => slots.map(k => this.texture(part.target?.[k], k === "g_tColor", this.targetQuality === "high"))),
       ])));
     });
   }
@@ -874,7 +1011,7 @@ export class SkinEngine {
     const own = weaponData.weaponBone;  // gloves have none: they follow the hands' bones
     if (!name || !index?.clips?.[name] || (!own && weaponData.kind !== "gloves")) return null;
     const header = await this.fetchJson(index.clips[name]);
-    const data = new Float32Array(await (await this.fetchOk(header.data)).arrayBuffer());
+    const data = await this.clipData(header.data);
     // the arms: an agent's first-person meshes (the first agent with some, if none is named)
     const all = await this.fetchJson("index.json");
     const agentKey = agentName ?? Object.entries(all.weapons).find(([, w]) => w.kind === "agent")?.[0];
@@ -1212,8 +1349,7 @@ export class SkinEngine {
       const { paintData, seed, wear } = part.paint ?? item;
       const style = paintData?.style ?? 0;
       if (part.info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, part.info.attributes)) {
-        // agents (their bodies, the first-person arms) are always shown at full resolution
-        const tex = (ref, srgb) => this.texture(ref, srgb, part.agent || part.arms);
+        const tex = (ref, srgb) => this.texture(ref, srgb);
         const [albedo, roughMetal, normal, occlusion, tintMask, glitter, selfIllum, decal, detail] = await Promise.all([
           tex(target.g_tColor, true), tex(target.g_tMetalness, false),
           tex(target.g_tNormal, false), tex(target.g_tAmbientOcclusion, false),
@@ -1251,7 +1387,7 @@ export class SkinEngine {
       const result = runRecipe(paintData.recipe, model, { seed, wear });
       const compositor = await this.compositor(paintData.compositeShader ?? "csgo_customweapon");
       const shaders = compositor.index;
-      const cap = this.quality === "low" || this.draft ? 1024 : 2048;
+      const cap = this.quality !== "high" || this.draft ? 1024 : 2048;
       const rendered = {};
       for (const pass of result.passes) {
         const combo = staticCombo(pass.values, shaders.combos);

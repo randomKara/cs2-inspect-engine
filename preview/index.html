@@ -5,6 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Inspect Engine</title>
 <meta name="description" content="CS2 weapon skins, gloves, charms and agents in 3D, painted by the game's own shaders, in your browser.">
+<!-- everything the first picture needs is asked for at once, not one import or fetch after another -->
+<link rel="modulepreload" href="../viewer/skin-viewer.js">
+<link rel="modulepreload" href="../viewer/backgrounds.js">
+<link rel="modulepreload" href="../render/engine.js">
+<link rel="modulepreload" href="../render/weapon.js">
+<link rel="modulepreload" href="../render/composite.js">
+<link rel="modulepreload" href="../render/gl.js">
+<link rel="modulepreload" href="../render/glb.js">
+<link rel="modulepreload" href="../render/math.js">
+<link rel="modulepreload" href="../render/game-lights.js">
+<link rel="modulepreload" href="../core/inspect.js">
+<link rel="modulepreload" href="../core/recipe.js">
+<link rel="modulepreload" href="../core/transform.js">
+<link rel="modulepreload" href="../core/shader-values.js">
+<link rel="modulepreload" href="../core/expression.js">
+<link rel="modulepreload" href="../core/color-matrix.js">
+<link rel="modulepreload" href="../core/random.js">
+<link rel="preload" as="fetch" crossorigin href="../assets/index.json">
+<link rel="preload" as="fetch" crossorigin href="../assets/thumbs.json">
+<link rel="preload" as="fetch" crossorigin href="../assets/environments/index.json">
 <style>
   :root { --bg: #0e1014; --panel: rgba(22, 25, 31, 0.92); --line: #2b303a; --text: #e7e9ec; --muted: #8a909b; --accent: #e8b04b; --tile: #151920; }
   * { box-sizing: border-box; }

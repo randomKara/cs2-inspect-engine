@@ -1,9 +1,14 @@
 """Converts compiled game textures (.vtex) to WebP files named after their content.
 
 Textures are decoded raw (channels exactly as the shaders read them) and written at up to
-two sizes: full (capped at max_size) and a quarter-area copy for small screens. Each size is
-lossless when that costs at most 1.3x the lossy size, which keeps masks and flat images
-exact and photos small.
+three sizes: full (capped at max_size), small (1024, for small screens) and tiny (512, what a
+first picture is painted with while the rest downloads). Each size is lossless when that costs
+at most 1.3x the lossy size, which keeps masks and flat images exact and photos small.
+
+A texture stored lossy also gets an AVIF copy of each size (same name, .avif): about 40 %
+smaller, and closer to the source since its channels are not subsampled (WebP halves the
+resolution of two of the three: normal maps and packed masks suffer). The engine asks for
+it where the browser decodes it right, else for the WebP.
 """
 
 import hashlib
@@ -15,6 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import OpenEXR
+import pillow_avif  # noqa: F401  (registers the AVIF encoder in Pillow)
 from PIL import Image
 
 from . import vrf
@@ -25,6 +31,10 @@ LOSSY_QUALITY = 90
 ENCODING_VERSION = b"2"
 _FILE = re.compile(r"^\[\d+/\d+\] (\S+)$", re.M)
 _REFLECTIVITY = re.compile(r"^Reflectivity\s*=\s*\(([^)]*)\)", re.M)
+AVIF_QUALITY = 75
+TINY_SIZE = 512
+# an entry of the conversion cache made by this version of write_texture (older ones lack the tiny size and the AVIF copies)
+ENTRY_VERSION = 4
 FLOAT_MAX_SIZE = 512  # float maps (position maps of the spray styles) are smooth: 512 is plenty
 
 
@@ -54,24 +64,73 @@ def _resize(image, size):
     return Image.merge(image.mode, [band.resize(target, Image.LANCZOS) for band in image.split()])
 
 
+def _is_lossless(webp):
+    """Whether a WebP file is a lossless one (a VP8L chunk, alone or first in an extended file)."""
+    with open(webp, "rb") as f:
+        head = f.read(34)
+    return head[12:16] == b"VP8L" or (head[12:16] == b"VP8X" and head[30:34] == b"VP8L")
+
+
+def _encode_avif(image):
+    """AVIF, channels at full resolution, colors kept under transparent pixels (alpha is data).
+    Without alpha when it is 255 everywhere, as one channel when the three are the same."""
+    bands = image.split()
+    if bands[3].getextrema() == (255, 255):
+        image = bands[0] if bands[0].tobytes() == bands[1].tobytes() == bands[2].tobytes() else image.convert("RGB")
+    out = io.BytesIO()
+    # one thread: the conversions already run in parallel, one process per core
+    image.save(out, "AVIF", quality=AVIF_QUALITY, subsampling="4:4:4", speed=8, max_threads=1, alpha_premultiplied=False)
+    return out.getvalue()
+
+
+def _write(path, data):
+    """Written beside, then renamed: a reader never sees half a file. The temporary name is this
+    process's own: two textures of the same content (same name) may be converted at the same time."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
 def write_texture(png, out_dir, max_size, small_size):
     """Converts one decoded texture; returns its asset entry. Runs in worker processes."""
     if png.endswith(".exr"):
         return _write_float(png, out_dir)
     image = Image.open(png).convert("RGBA")
     digest = hashlib.sha1(ENCODING_VERSION + image.tobytes()).hexdigest()[:16]
-    entry = {"width": image.width, "height": image.height, "files": {}}
-    for label, size in (("full", max_size), ("small", small_size)):
-        if label == "small" and max(image.size) <= small_size:
-            break
+    entry = {"width": image.width, "height": image.height, "files": {}, "v": ENTRY_VERSION}
+    avif = None  # decided on the full size: a texture stored lossy gets AVIF copies
+    for label, size in (("full", max_size), ("small", small_size), ("tiny", TINY_SIZE)):
+        if label != "full" and max(image.size) <= size:
+            continue
         scaled = _resize(image, size)
         name = f"textures/{digest}-{max(scaled.size)}.webp"
         target = os.path.join(out_dir, name)
         if not os.path.exists(target):
-            with open(target, "wb") as f:
-                f.write(_encode(scaled))
+            _write(target, _encode(scaled))
+        if avif is None:
+            avif = not _is_lossless(target) and max(scaled.size) > 64
+        copy = target[:-5] + ".avif"
+        if avif and not os.path.exists(copy):
+            _write(copy, _encode_avif(scaled))
         entry["files"][label] = name
+    if avif:
+        entry["avif"] = True
     return entry
+
+
+def link(node, entry):
+    """Writes a converted texture's files into a {"texture": path} reference of the asset JSON:
+    url (full), small, tiny, and avif: true when each has an .avif copy beside it."""
+    node.update(url=entry["files"]["full"], width=entry["width"], height=entry["height"])
+    for key in ("format", "average"):
+        if key in entry:
+            node[key] = entry[key]
+    for label in ("small", "tiny"):
+        if label in entry["files"]:
+            node[label] = entry["files"][label]
+    if entry.get("avif"):
+        node["avif"] = True
 
 
 def _write_float(exr, out_dir):
@@ -105,7 +164,8 @@ class TextureStore:
         cache = json.load(open(path)) if os.path.exists(path) else {}
         for vtex, entry in cache.items():
             files = entry["files"].values()
-            if vtex not in self.entries and all(os.path.exists(os.path.join(self.out_dir, f)) for f in files):
+            current = entry.get("v") == ENTRY_VERSION or "format" in entry  # older: no tiny size, no AVIF copies
+            if vtex not in self.entries and current and all(os.path.exists(os.path.join(self.out_dir, f)) for f in files):
                 self.entries[vtex] = entry
         return path
 
@@ -156,9 +216,67 @@ class TextureStore:
             if path in self.entries and path in cache:
                 self.entries[path]["average"] = cache[path]
 
+    def add_variants(self, log=print):
+        """Completes an asset folder built by an older version: every texture converted so far
+        gets its missing sizes and AVIF copies (existing files are kept), from the decoded
+        textures kept in the work folder. Returns the entries by texture path."""
+        path = os.path.join(self.work_dir, f"entries-{ENCODING_VERSION.decode()}-{self.max_size}-{self.small_size}.json")
+        cache = json.load(open(path)) if os.path.exists(path) else {}
+        todo = [p for p, e in cache.items() if e.get("v") != ENTRY_VERSION and "format" not in e and os.path.exists(self._png(p))]
+        log(f"textures: {len(todo)} of {len(cache)} to complete")
+        with ProcessPoolExecutor(max_workers=self.workers) as pool:
+            jobs = [pool.submit(write_texture, self._png(p), self.out_dir, self.max_size, self.small_size) for p in todo]
+            for n, (vtex, job) in enumerate(zip(todo, jobs), 1):
+                cache[vtex] = job.result()
+                if n % 500 == 0:
+                    log(f"  textures {n}/{len(todo)}")
+                    with open(path + ".tmp", "w") as f:
+                        json.dump(cache, f)
+                    os.replace(path + ".tmp", path)
+        with open(path + ".tmp", "w") as f:
+            json.dump(cache, f)
+        os.replace(path + ".tmp", path)
+        return cache
+
     def _png(self, vtex):
         base = os.path.join(self.work_dir, os.path.splitext(vtex)[0])
         return base + ".exr" if os.path.exists(base + ".exr") else base + ".png"
 
     def entry(self, vtex):
         return self.entries.get(vtex)
+
+
+def relink(out_dir, entries, log=print):
+    """Rewrites the texture references of an asset folder's JSON files from the entries (after add_variants)."""
+    def walk(node):
+        changed = False
+        if isinstance(node, dict):
+            entry = entries.get(node["texture"]) if isinstance(node.get("texture"), str) and "url" in node else None
+            if entry:
+                before = dict(node)
+                link(node, entry)
+                changed = node != before
+            for v in node.values():
+                changed = walk(v) or changed
+        elif isinstance(node, list):
+            for v in node:
+                changed = walk(v) or changed
+        return changed
+
+    paths = [os.path.join(out_dir, "index.json")]
+    for folder in ("weapons", "paints", "stickers"):
+        base = os.path.join(out_dir, folder)
+        paths += [os.path.join(base, f) for f in sorted(os.listdir(base))] if os.path.isdir(base) else []
+    count = 0
+    for path in paths:
+        if not path.endswith(".json") or not os.path.exists(path):
+            continue
+        text = open(path).read()
+        data = json.loads(text)
+        if walk(data):
+            compact = '": ' not in text[:2000]  # written as the file was
+            with open(path + ".tmp", "w") as f:
+                json.dump(data, f, **({"separators": (",", ":")} if compact else {}))
+            os.replace(path + ".tmp", path)
+            count += 1
+    log(f"texture references: {count} files updated")

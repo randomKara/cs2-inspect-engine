@@ -163,7 +163,6 @@ class SkinViewer extends HTMLElement {
       this.engine = await SkinEngine.create(this.canvas, {
         assets: this.getAttribute("assets") ?? "assets/",
         quality: this.getAttribute("quality") ?? "auto",
-        preserveDrawingBuffer: true,
         onUpgrade: item => this.dispatchEvent(new CustomEvent("skin-upgrade", { detail: { weapon: item.weapon, paint: item.paint } })),
       });
       this.resize();
@@ -320,7 +319,7 @@ class SkinViewer extends HTMLElement {
 
   /**
    * A scene filmed in the game ("flat" in environments/index.json): its picture behind the canvas
-   * at once, then its video loop once it can play (paused while the viewer is off screen; not
+   * at once, then its video loop once the item is shown (paused while the viewer is off screen; not
    * loaded when the visitor asks for less motion or to save data). The engine takes its light.
    */
   async showScene(name) {
@@ -343,21 +342,27 @@ class SkinViewer extends HTMLElement {
     const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches || navigator.connection?.saveData;
     const files = big && entry.video4k ? entry.video4k : entry.video;
     if (!files || calm) return;
-    const video = document.createElement("video");
-    Object.assign(video, { muted: true, loop: true, playsInline: true, autoplay: true, preload: "auto", poster: img.src });
-    video.setAttribute("muted", "");
-    for (const [type, file] of [["video/webm", files.webm], ["video/mp4", files.mp4]]) {
-      if (!file) continue;
-      const source = document.createElement("source");
-      source.type = type;
-      source.src = assets + file;
-      video.append(source);
-    }
-    video.addEventListener("playing", () => { if (token === this.sceneToken) img.remove(); }, { once: true });
-    this.backdrop.append(video);
-    // off screen: paused (a page full of viewers decodes only what is seen)
-    this.sceneObserver = new IntersectionObserver(([e]) => (e.isIntersecting ? video.play().catch(() => {}) : video.pause()));
-    this.sceneObserver.observe(this);
+    // The loop is asked for once the item is on screen: its megabytes must not slow the first picture down.
+    const play = () => {
+      if (token !== this.sceneToken) return;
+      const video = document.createElement("video");
+      Object.assign(video, { muted: true, loop: true, playsInline: true, autoplay: true, preload: "auto", poster: img.src });
+      video.setAttribute("muted", "");
+      for (const [type, file] of [["video/webm", files.webm], ["video/mp4", files.mp4]]) {
+        if (!file) continue;
+        const source = document.createElement("source");
+        source.type = type;
+        source.src = assets + file;
+        video.append(source);
+      }
+      video.addEventListener("playing", () => { if (token === this.sceneToken) img.remove(); }, { once: true });
+      this.backdrop.append(video);
+      // off screen: paused (a page full of viewers decodes only what is seen)
+      this.sceneObserver = new IntersectionObserver(([e]) => (e.isIntersecting ? video.play().catch(() => {}) : video.pause()));
+      this.sceneObserver.observe(this);
+    };
+    if (this.engine?.item) play();
+    else this.addEventListener("skin-load", play, { once: true });
   }
 
   resize() {
@@ -443,6 +448,7 @@ class SkinViewer extends HTMLElement {
 
   /** The current view as an image. */
   snapshot(type = "image/webp", quality = 0.92) {
+    // drawn in the same task: the frame is not kept between two (keeping it costs a copy of every frame shown)
     this.engine?.render();
     return new Promise(resolve => this.canvas.toBlob(resolve, type, quality));
   }

@@ -23,6 +23,7 @@ import time
 from . import agents, inspects, materials, meshes, stickers, vrf, weapons
 from .catalog import Catalog
 from .paints import PaintReader
+from . import textures
 from .textures import TextureStore
 
 FORMAT_VERSION = 1
@@ -180,18 +181,12 @@ class Build:
         return found
 
     def link_textures(self, node):
-        """Adds the WebP URLs to every {"texture": path} reference."""
+        """Adds the files (textures.link) to every {"texture": path} reference."""
         if isinstance(node, dict):
             if isinstance(node.get("texture"), str):
                 entry = self.textures.entry(node["texture"])
                 if entry:
-                    node.update(url=entry["files"]["full"], width=entry["width"], height=entry["height"])
-                    if "format" in entry:
-                        node["format"] = entry["format"]
-                    if "average" in entry:
-                        node["average"] = entry["average"]
-                    if "small" in entry["files"]:
-                        node["small"] = entry["files"]["small"]
+                    textures.link(node, entry)
             for v in node.values():
                 self.link_textures(v)
         elif isinstance(node, list):

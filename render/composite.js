@@ -127,10 +127,11 @@ export class Compositor {
     if (!this.programs.has(comboId)) {
       const info = this.index.programs[comboId];
       if (!info) throw new Error(`static combo ${comboId} is not compiled in the game's shader`);
-      const promise = this.fetchText(info.file).then(source => {
+      const promise = this.fetchText(info.file).then(async source => {
         const vertex = vertexShader(this.index.shader, comboId);
         const p = compileProgram(this.gl, vertex, source, `${this.index.shader} ${comboId}`);
-        return { ...p, textures: info.textures };
+        await p.ready();  // compiled aside: the page stays responsive, downloads go on
+        return { program: p.program, uniforms: p.uniforms, textures: info.textures };
       });
       this.programs.set(comboId, promise);
     }
