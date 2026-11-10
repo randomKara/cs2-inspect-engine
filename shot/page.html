@@ -65,7 +65,8 @@
     let out = canvas;
     const sceneEntry = params.scene ? (await engine.fetchJson("environments/index.json"))[params.scene] : null;
     if (sceneEntry?.imageKind === "flat") {  // a scene filmed in the game: its picture under the render, covering the canvas
-      const picture = await createImageBitmap(await (await engine.fetchOk(sceneEntry.image)).blob());
+      const big = canvas.width > 1920 || canvas.height > 1080;   // the 4K still for a picture above 1080p
+      const picture = await createImageBitmap(await (await engine.fetchOk(big && sceneEntry.image4k ? sceneEntry.image4k : sceneEntry.image)).blob());
       out = document.createElement("canvas");
       out.width = canvas.width; out.height = canvas.height;
       const ctx = out.getContext("2d");

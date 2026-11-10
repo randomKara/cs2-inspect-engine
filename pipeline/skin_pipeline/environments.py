@@ -126,8 +126,26 @@ def build(vpk_dir, work_dir, out_dir, log=print):
         # best: the scene filmed in the game from its inspect camera, alive (golden/capture_scene.py,
         # then a seamless loop: <work>/scene_videos/<package>.jpg|webm|mp4), shown by the page
         filmed = os.path.join(work_dir, "scene_videos", package)
-        video = None
-        if os.path.exists(filmed + ".jpg"):
+        # in 4K (game at 3840x2160, highest settings; golden/film_scene_4k.sh): <work>/scene_videos/4k/
+        # <package>.png (the still), and when the scene moves .webm/.mp4 (a loop), .1080.webm/.mp4 (the same,
+        # 1920x1080) and .poster.png (its first frame)
+        filmed4k = os.path.join(work_dir, "scene_videos", "4k", package)
+        video = video4k = None
+        if os.path.exists(filmed4k + ".png"):
+            moving = os.path.exists(filmed4k + ".webm")
+            image = Image.open(filmed4k + (".poster.png" if moving else ".png")).convert("RGB")
+            image.save(os.path.join(target, f"{name}-4k.webp"), quality=92, method=4)
+            image.resize((1920, 1080), Image.LANCZOS).save(os.path.join(target, f"{name}.webp"), quality=90, method=4)
+            w, h = image.size
+            image.crop(((w - h) // 2, 0, (w + h) // 2, h)).resize((96, 96), Image.LANCZOS).save(os.path.join(target, f"{name}-thumb.jpg"), quality=85)
+            video, video4k = {}, {}
+            for ext in ("webm", "mp4"):   # <package>.1080.<ext>: the same loop for screens up to 1080p
+                for src, dst, files in ((f"{filmed4k}.{ext}", f"{name}-4k.{ext}", video4k), (f"{filmed4k}.1080.{ext}", f"{name}.{ext}", video)):
+                    if os.path.exists(src):
+                        shutil.copyfile(src, os.path.join(target, dst))
+                        files[ext] = f"environments/{dst}"
+            kind = "flat"
+        elif os.path.exists(filmed + ".jpg"):
             image = Image.open(filmed + ".jpg").convert("RGB")
             image.save(os.path.join(target, f"{name}.jpg"), quality=86, progressive=True)
             w, h = image.size
@@ -159,10 +177,15 @@ def build(vpk_dir, work_dir, out_dir, log=print):
         with open(os.path.join(target, f"{name}.bin"), "wb") as f:
             for level in levels:
                 f.write(level.astype(np.float16).tobytes())
-        index[name] = {"displayName": display, "image": f"environments/{name}.jpg", "imageKind": kind, "thumb": f"environments/{name}-thumb.jpg",
+        still = "webp" if os.path.exists(filmed4k + ".png") else "jpg"
+        index[name] = {"displayName": display, "image": f"environments/{name}.{still}", "imageKind": kind, "thumb": f"environments/{name}-thumb.jpg",
                        "env": f"environments/{name}.bin", "levels": [list(level.shape[1::-1]) for level in levels]}
         if video:
             index[name]["video"] = video
+        if still == "webp":   # 4K: the still and the loop for screens above 1080p
+            index[name]["image4k"] = f"environments/{name}-4k.webp"
+            if video4k:
+                index[name]["video4k"] = video4k
         log(f"environment {name}: {display}")
     with open(os.path.join(target, "index.json"), "w") as f:
         json.dump(index, f, separators=(",", ":"))

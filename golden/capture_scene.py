@@ -27,10 +27,16 @@ def win():
 # "CONSOLE" label of its title bar, compared with a template (CONSOLE_TPL: a 140x16 crop at
 # (20, 24) of a screenshot with the console open).
 TPL = os.environ.get("CONSOLE_TPL", os.path.join(os.path.dirname(os.path.abspath(__file__)), "console_tpl.png"))
+# the screen's size (the game fullscreen on it, 1920x1080 or 3840x2160): positions below are at
+# 1080p and scaled by K (the game's UI scales with the screen too; CONSOLE_TPL taken at that size)
+_root = subprocess.run(["xwininfo", "-root"], capture_output=True, text=True).stdout   # the screen, not the output's mode
+SW, SH = (int(next(l.split(":")[1] for l in _root.splitlines() if l.strip().startswith(k))) for k in ("Width", "Height"))
+K = SW / 1920
 
 
 def console_open():
-    subprocess.run(["import", "-window", "root", "-crop", "140x16+20+24", "+repage", "/tmp/console_now.png"], check=True)
+    crop = f"{round(140 * K)}x{round(16 * K)}+{round(20 * K)}+{round(24 * K)}"
+    subprocess.run(["import", "-window", "root", "-crop", crop, "+repage", "/tmp/console_now.png"], check=True)
     r = subprocess.run(["compare", "-metric", "MAE", TPL, "/tmp/console_now.png", "null:"], capture_output=True, text=True)
     return float(r.stderr.split("(")[1].split(")")[0]) < 0.12
 
@@ -58,12 +64,12 @@ ox, oy, oz = cam["origin"]; pitch, yaw, _ = cam["angles"]
 fov = math.degrees(2 * math.atan(math.tan(math.radians(cam["vfov"] / 2)) * 4 / 3))  # the game's fov: across, at 4:3
 console(f"sv_cheats 1; map {name}"); time.sleep(55)
 console(f'sv_cheats 1; ent_create info_player_counterterrorist {{"origin" "{ox} {oy} {oz - 64}"}}; spectate; jointeam 1 1')
-time.sleep(2); w = win(); x("mousemove", "--window", w, "1660", "1032"); time.sleep(0.3); x("click", "--window", w, "1"); time.sleep(2)
+time.sleep(2); w = win(); x("mousemove", "--window", w, str(round(1660 * K)), str(round(1032 * K))); time.sleep(0.3); x("click", "--window", w, "1"); time.sleep(2)
 console(f"spec_mode 6; cl_drawhud 0; r_drawviewmodel 0; r_show_build_info 0; fov_cs_debug {fov:.2f}; "
         f"cl_ent_remove_all csgo_previewplayer; cl_ent_remove_all csgo_previewmodel; spec_goto {ox} {oy} {oz} {pitch} {yaw}")
 console("ent_fire pet_post* kill")
 set_console(False)
-x("mousemove", "--window", win(), "1919", "1079")  # the pointer out of the way
+x("mousemove", "--window", win(), str(SW - 1), str(SH - 1))  # the pointer out of the way
 time.sleep(SETTLE)
 os.makedirs(out, exist_ok=True)
 subprocess.run(["import", "-window", "root", os.path.join(out, f"{name}.png")], check=True)

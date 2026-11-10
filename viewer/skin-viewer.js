@@ -332,17 +332,21 @@ class SkinViewer extends HTMLElement {
     this.backdrop.replaceChildren();
     this.sceneObserver?.disconnect();
     if (!entry || entry.imageKind !== "flat") return;
+    // the 4K picture and loop only where the viewer shows more than 1080p (a phone loads the small ones)
+    const rect = this.getBoundingClientRect(), dpr = globalThis.devicePixelRatio || 1;
+    const big = rect.width * dpr > 2048 || rect.height * dpr > 1152;
     const img = document.createElement("img");
-    img.src = assets + entry.image;
+    img.src = assets + (big && entry.image4k ? entry.image4k : entry.image);
     img.alt = "";
     img.decoding = "async";
     this.backdrop.append(img);
     const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches || navigator.connection?.saveData;
-    if (!entry.video || calm) return;
+    const files = big && entry.video4k ? entry.video4k : entry.video;
+    if (!files || calm) return;
     const video = document.createElement("video");
     Object.assign(video, { muted: true, loop: true, playsInline: true, autoplay: true, preload: "auto", poster: img.src });
     video.setAttribute("muted", "");
-    for (const [type, file] of [["video/webm", entry.video.webm], ["video/mp4", entry.video.mp4]]) {
+    for (const [type, file] of [["video/webm", files.webm], ["video/mp4", files.mp4]]) {
       if (!file) continue;
       const source = document.createElement("source");
       source.type = type;
