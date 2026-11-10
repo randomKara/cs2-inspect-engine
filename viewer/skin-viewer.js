@@ -28,7 +28,8 @@
  * "skin-error" (detail: Error).
  * Methods: snapshot(type = "image/webp", quality = 0.92) -> Promise<Blob>, playInspect(), togglePause()
  * (returns whether it is now paused), inspectClips() -> [{ name, label }] (the weapon's inspect animations),
- * preloadAgent(name) (downloads an agent whole, so that showing it is then immediate).
+ * preloadAgent(name) (downloads an agent whole, so that showing it is then immediate), prefetch(item) (starts
+ * downloading what showing an item will need, e.g. { weapon, paint, agent, inspect: true } for its first-person view).
  */
 
 import { decodeInspectLink, itemFromInspect } from "../core/inspect.js";

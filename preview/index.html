@@ -354,7 +354,6 @@ function choose(key, paint) {
   if (it.kind === "agent") {  // an agent: shown holding the current weapon (or alone)
     state.agent = key;
     $("agent").value = key;
-    viewer.preloadAgent(key);
     if (holdable()) state.view = view() === "fp" ? "fp" : "equipped";
     else { leaveLink(); state.weapon = key; state.paint = null; }
     apply();
@@ -446,9 +445,17 @@ $("grid").addEventListener("click", e => {
   closeMenu();
 });
 // what the pointer rests on starts downloading
+let hover = 0;
 $("grid").addEventListener("pointerover", e => {
   const t = e.target.closest(".tile");
-  if (t && !t.dataset.open && t.dataset.key) viewer.prefetch({ weapon: t.dataset.key, paint: t.dataset.paint || null });
+  clearTimeout(hover);
+  if (!t || t.dataset.open || !t.dataset.key) return;
+  // rests: a pointer crossing the grid downloads nothing. As it would be shown: in the view on screen
+  hover = setTimeout(() => {
+    const held = byKey.get(t.dataset.key)?.kind === "weapon" && view() !== "item";
+    viewer.prefetch({ weapon: t.dataset.key, paint: t.dataset.paint || null, seed: state.seed, wear: state.wear,
+      agent: held ? state.agent : undefined, inspect: held && view() === "fp" ? true : undefined });
+  }, 80);
 });
 $("pick").addEventListener("click", () => openMenu());
 $("glovesPick").addEventListener("click", () => openMenu(null, true));
@@ -479,7 +486,6 @@ function setView(v) {
   }
   if (v === "fp") state.lastView = view();
   state.view = v;
-  if (state.agent) viewer.preloadAgent(state.agent);
   apply();
 }
 $("itemBtn").addEventListener("click", () => setView("item"));
@@ -499,7 +505,7 @@ document.addEventListener("keydown", e => {
 // -- the form ----------------------------------------------------------------------------------------
 $("paint").addEventListener("change", () => { state.paint = $("paint").value || null; leaveLink(); apply(); });
 $("bg").addEventListener("change", apply);
-$("agent").addEventListener("change", () => { state.agent = $("agent").value; viewer.preloadAgent(state.agent); apply(); });
+$("agent").addEventListener("change", () => { state.agent = $("agent").value; apply(); });
 $("clip").addEventListener("change", () => { state.clip = $("clip").value; apply(); $("clip").blur(); });
 $("seed").addEventListener("change", () => {
   state.seed = Math.max(0, Math.min(Number($("seed").max), Math.round(Number($("seed").value) || 0)));
@@ -530,6 +536,19 @@ async function fillClips() {
   $("clipLabel").hidden = view() !== "fp" || clips.length < 2;
 }
 
+// Once an item is shown, its first-person view is fetched while the page is idle (the hands, the
+// clip: about half a megabyte, once per agent), so that switching to it is immediate. Not for
+// visitors who save data.
+let prefetched = "";
+function prefetchFirstPerson() {
+  if (view() === "fp" || !inspectable() || !state.agent || navigator.connection?.saveData) return;
+  const key = `${state.weapon}|${state.paint}|${state.agent}|${state.clip}`;
+  if (key === prefetched) return;
+  prefetched = key;
+  (globalThis.requestIdleCallback ?? (f => setTimeout(f, 300)))(() => viewer.prefetch({ weapon: state.weapon, paint: state.paint, seed: state.seed, wear: state.wear,
+    agent: state.agent, inspect: state.clip ?? true, gloves: state.gloves?.weapon ? state.gloves : undefined, stickers: state.stickers, keychains: state.keychains }));
+}
+
 viewer.addEventListener("skin-load", e => {
   const it = byKey.get(e.detail.weapon), p = index.paints[e.detail.paint];
   status.className = "";
@@ -538,6 +557,7 @@ viewer.addEventListener("skin-load", e => {
   status.textContent = `${it?.displayName ?? e.detail.weapon}${p ? " | " + p.displayName : ""}${tag} · ${Math.round(e.detail.ms)} ms`;
   fillClips();
   tell("load", { ...publicState(), ms: Math.round(e.detail.ms) });
+  prefetchFirstPerson();
 });
 viewer.addEventListener("skin-error", e => {
   status.className = "error"; status.textContent = e.detail?.message ?? "Could not load this item";
@@ -582,7 +602,7 @@ window.addEventListener("message", e => {
     } else if ("paint" in m) { leaveLink(); state.paint = m.paint || null; }
     if (m.seed !== undefined) state.seed = Math.max(0, Math.round(Number(m.seed) || 0));
     if (m.wear !== undefined) state.wear = Math.max(0, Math.min(1, Number(m.wear) || 0));
-    if (byKey.get(m.agent)?.kind === "agent") { state.agent = m.agent; $("agent").value = m.agent; viewer.preloadAgent(m.agent); }
+    if (byKey.get(m.agent)?.kind === "agent") { state.agent = m.agent; $("agent").value = m.agent; }
     if ("gloves" in m) state.gloves = parseGloves(m.gloves);
     if ("clip" in m) state.clip = m.clip || null;
     if (["item", "equipped", "fp"].includes(m.view)) { if (m.view === "fp" && view() !== "fp") state.lastView = view(); state.view = m.view; }

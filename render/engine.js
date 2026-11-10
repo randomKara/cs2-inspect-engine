@@ -537,6 +537,7 @@ export class SkinEngine {
     this.renderer = new WeaponRenderer(this.gl);
     this.cache = new Map();
     this.textures = new Map();
+    this.loaded = new Set();  // keys of this.textures whose texture is on the GPU
     this.defaults = {
       white: solidTexture(this.gl, [1, 1, 1, 1]),
       normal: solidTexture(this.gl, [0.5, 0.5, 0, 1]),
@@ -585,17 +586,22 @@ export class SkinEngine {
 
   /**
    * GL texture of a texture reference ({ url, small, tiny, avif }), decoded off the main thread.
-   * The file follows the quality: "tiny" (512, a first picture), "low" (1024) or "high"; full: the
-   * largest whatever the quality.
+   * The file follows the quality: "tiny" (512, a first picture), "low" (1024) or "high"; `force`:
+   * true for the largest, or a quality, whatever the engine's. While a first picture is painted
+   * ("tiny"), a texture the device's quality already has loaded is used as it is: what was on
+   * screen stays sharp, only what is new comes small first.
    */
-  texture(ref, srgb, full = false) {
+  texture(ref, srgb, force = false) {
     if (!ref?.url) return Promise.resolve(null);
-    const quality = full ? "high" : this.quality;
-    const path = (quality === "tiny" && (ref.tiny ?? ref.small)) || (quality !== "high" && ref.small) || ref.url;
-    const key = `${path}:${srgb ? "srgb" : "linear"}`;
+    const quality = force === true ? "high" : force || this.quality;
+    const file = q => (q === "tiny" && (ref.tiny ?? ref.small)) || (q !== "high" && ref.small) || ref.url;
+    const suffix = srgb ? ":srgb" : ":linear";
+    let path = file(quality);
+    if (quality === "tiny" && this.loaded.has(file(this.targetQuality) + suffix)) path = file(this.targetQuality);
+    const key = path + suffix;
     if (!this.textures.has(key)) {
       const promise = this.decode(ref, path, srgb);
-      promise.catch(() => this.textures.delete(key));
+      promise.then(() => this.loaded.add(key), () => this.textures.delete(key));
       this.textures.set(key, promise);
     }
     return this.textures.get(key);
@@ -640,16 +646,28 @@ export class SkinEngine {
   }
 
   /**
-   * Starts downloading what an item needs before it is asked for (its descriptions and mesh),
-   * e.g. while the pointer is over it in a menu. Errors are ignored.
+   * Starts downloading what showing an item will need, before it is asked for (the pointer rests
+   * on it in a menu; the first-person view of the item on screen, while the page is idle): its
+   * descriptions, meshes, composite programs and the small textures of a first picture. Takes
+   * load()'s item; errors are ignored.
    */
-  prefetch({ weapon, paint } = {}) {
+  async prefetch({ weapon, paint, seed = 0, wear = 0, variant, agent, pose, inspect, gloves, stickers, patches, keychains } = {}) {
     if (!weapon || weapon.startsWith("@")) return;
-    this.fetchJson(`weapons/${weapon}.json`).then(w => {
-      const m = w.models?.hd ?? Object.values(w.models ?? {})[0];
-      if (m?.mesh) return this.mesh(m.mesh);
-    }).catch(() => {});
-    if (paint) this.fetchJson(`paints/${paint}.json`).catch(() => {});
+    try {
+      const [weaponData, paintData] = await Promise.all([this.fetchJson(`weapons/${weapon}.json`), paint ? this.fetchJson(`paints/${paint}.json`) : null]);
+      if (weaponData.kind === "agent" && !agent) return;
+      const chosen = this.variantOf(weaponData, paintData, variant, agent || inspect);
+      const model = weaponData.models[chosen] ?? weaponData.models.hd ?? Object.values(weaponData.models)[0];
+      if (model.mesh) this.mesh(model.mesh).catch(() => {});
+      for (const part of model.parts) this.warmPart(part, { paintData, seed, wear }, "tiny").catch(() => {});
+      this.warm({ weapon, weaponData, variant: chosen, agent, pose, inspect, gloves, stickers, patches, keychains }, "tiny");
+    } catch { /* an item that cannot be read: load() will say so */ }
+  }
+
+  /** The model variant an item is drawn with: in hands (equipped, first person) a knife as modelled ("held"). */
+  variantOf(weaponData, paintData, variant, inHands) {
+    const models = weaponData.models;
+    return inHands && models.held ? "held" : variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
   }
 
   async mesh(path) {
@@ -666,12 +684,12 @@ export class SkinEngine {
    * without waiting for them: prepare() then finds them under way instead of asking for them one
    * step after another (each step costs a round trip to the server).
    */
-  async warmPart(info, { paintData = null, seed = 0, wear = 0 } = {}) {
+  async warmPart(info, { paintData = null, seed = 0, wear = 0 } = {}, quality = false) {
     const quiet = promise => promise.catch(() => {});
     const target = info.target ?? {};
     if (info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, info.attributes)) {
       for (const [name, srgb] of [["g_tColor", true], ["g_tMetalness", false], ["g_tNormal", false], ["g_tAmbientOcclusion", false],
-        ["g_tTintMask", false], ["g_tGlitterNormal", false], ["g_tSelfIllumMask", false], ["g_tDetail", true]]) quiet(this.texture(target[name], srgb));
+        ["g_tTintMask", false], ["g_tGlitterNormal", false], ["g_tSelfIllumMask", false], ["g_tDetail", true]]) quiet(this.texture(target[name], srgb, quality));
       return;
     }
     const style = paintData.style ?? 0;
@@ -682,12 +700,12 @@ export class SkinEngine {
       const id = String(staticComboId(staticCombo(pass.values, shaders.combos), shaders.combos));
       quiet(compositor.program(id));
       for (const binding of shaders.programs[id]?.textures ?? []) {
-        for (const name of binding.layers ?? [binding.texture]) quiet(this.texture(pass.values[name], readsSrgb(name, style, shaders.srgbTextures, shaders.shader, pass.values)));
+        for (const name of binding.layers ?? [binding.texture]) quiet(this.texture(pass.values[name], readsSrgb(name, style, shaders.srgbTextures, shaders.shader, pass.values), quality));
       }
     }
     for (const name of ["g_tNormal", "g_tAmbientOcclusion"]) {
       const slot = result.material[name];
-      if (slot?.generated === undefined) quiet(this.texture(slot?.texture ? slot : target[name], false));
+      if (slot?.generated === undefined) quiet(this.texture(slot?.texture ? slot : target[name], false, quality));
     }
   }
 
@@ -696,12 +714,12 @@ export class SkinEngine {
    * description, mesh and textures), the inspect clip, worn gloves. Nothing is awaited by the
    * caller; load() goes through the same cached requests.
    */
-  warm({ weapon, weaponData, variant, agent, pose, inspect, gloves, stickers, patches, keychains }) {
+  warm({ weapon, weaponData, variant, agent, pose, inspect, gloves, stickers, patches, keychains }, quality = false) {
     const quiet = promise => promise.catch(() => {});
     for (const sticker of [...stickerList(stickers), ...stickerList(patches).slice(0, 3)]) {
       quiet(this.fetchJson(`stickers/${sticker.id}.json`).then(data => {
         for (const [name, srgb] of [["g_tColor", true], ["g_tNormalRoughness", false], ["g_tSfxMask", false], ["g_tHoloSpectrum", true], ["g_tGlitterNormal", false]]) {
-          quiet(this.texture(data.values?.[name], srgb));
+          quiet(this.texture(data.values?.[name], srgb, quality));
         }
       }));
     }
@@ -713,7 +731,7 @@ export class SkinEngine {
         const data = await this.fetchJson(`weapons/${name}.json`);
         const model = data.models.hd ?? Object.values(data.models)[0];
         quiet(this.mesh(model.mesh));
-        for (const part of model.parts) quiet(this.warmPart(part));
+        for (const part of model.parts) quiet(this.warmPart(part, {}, quality));
       }));
     }
     const glovesItem = weaponData.kind === "gloves";
@@ -723,7 +741,7 @@ export class SkinEngine {
         const model = data.models?.held ?? data.models?.hd;
         if (!model) return;
         quiet(this.mesh(model.mesh));
-        for (const part of model.parts) quiet(this.warmPart(part, { paintData, seed: Number(gloves.seed) || 0, wear: Number(gloves.wear) || 0 }));
+        for (const part of model.parts) quiet(this.warmPart(part, { paintData, seed: Number(gloves.seed) || 0, wear: Number(gloves.wear) || 0 }, quality));
       }));
     }
     if (inspect) {
@@ -743,7 +761,7 @@ export class SkinEngine {
       if (!model) return;
       quiet(this.mesh(model.mesh));
       // the agent's own gloves and hands are not drawn under other gloves (see inspectAnimation, equip)
-      for (const part of model.parts) if (!((worn || (inspect && glovesItem)) && SHARED_ARMS.test(part.material))) quiet(this.warmPart(part));
+      for (const part of model.parts) if (!((worn || (inspect && glovesItem)) && SHARED_ARMS.test(part.material))) quiet(this.warmPart(part, {}, quality));
     }));
   }
 
@@ -755,7 +773,8 @@ export class SkinEngine {
   async load({ weapon, paint, seed = 0, wear = 0, variant, stattrak, stickers, keychains, agent, pose, inspect, defindex, patches, gloves }) {
     // a new weapon or finish is shown first with its lighter textures, then upgraded (both
     // swapped in whole): it appears as soon as possible
-    if (this.progressive && this.item && (this.item.weapon !== weapon || this.item.paint !== paint)) this.quality = "tiny";
+    // (a view change keeps the item's own textures, already loaded: only the hands come small first)
+    if (this.progressive && this.item) this.quality = "tiny";
     const [weaponData, paintData] = await Promise.all([
       weapon === "@card" ? this.cardItem(stickerList(stickers)[0])
         : weapon === "@icon" ? this.iconItem(defindex) : this.fetchJson(`weapons/${weapon}.json`),
@@ -763,7 +782,7 @@ export class SkinEngine {
     ]);
     const models = weaponData.models;
     // in hands (equipped view, first-person inspect), a knife is drawn as modelled ("held")
-    const chosen = (agent || inspect) && models.held ? "held" : variant ?? (paintData?.legacyModel && models.legacy ? "legacy" : "hd");
+    const chosen = this.variantOf(weaponData, paintData, variant, agent || inspect);
     const model = models[chosen] ?? models.hd ?? Object.values(models)[0];
     // Everything known from here is asked for at once: the mesh, the textures and composite
     // programs of each part, the hands and the clip. The steps below wait for them in turn.
@@ -798,6 +817,7 @@ export class SkinEngine {
     const first = this.item === null || this.item.weapon !== weapon || (this.item.stattrak === null) !== (statTrakValue(stattrak) === null)
       || (this.item.agent ?? null) !== (anim ? null : agent ?? null) || Boolean(this.item.anim) !== Boolean(anim);  // a new view: framed anew
     const item = { weapon, paint, seed, wear, variant: chosen, weaponData, paintData, parts, stattrak: statTrakValue(stattrak),
+      sharp: Boolean(this.item && this.item.weapon === weapon && this.item.paint === paint && this.item.variant === chosen),
       stickers: stickerList(stickers), keychains: keychains ?? [], agent: anim ? null : agent ?? null, pose: pose ?? null, anim,
       armsAgent: anim ? agent ?? null : null, worn: worn ? worn.spec : null,
       patches: stickerList(patches).slice(0, 3), bank: (this.item?.bank ?? 0) ^ 1,
@@ -1387,7 +1407,8 @@ export class SkinEngine {
       const result = runRecipe(paintData.recipe, model, { seed, wear });
       const compositor = await this.compositor(paintData.compositeShader ?? "csgo_customweapon");
       const shaders = compositor.index;
-      const cap = this.quality !== "high" || this.draft ? 1024 : 2048;
+      // a first picture is painted at 1024, unless every texture it reads is already loaded at full size (a view change)
+      const cap = (this.quality !== "high" && !item.sharp) || this.targetQuality !== "high" || this.draft ? 1024 : 2048;
       const rendered = {};
       for (const pass of result.passes) {
         const combo = staticCombo(pass.values, shaders.combos);
