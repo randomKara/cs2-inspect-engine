@@ -51,8 +51,8 @@ function parseGloves(text, index) {
   } catch { return null; }
 }
 
-/** Whether the loaded worn gloves are the ones asked for (they only show on arms). */
-const sameGloves = (worn, gloves, armed) => !armed || JSON.stringify(worn ?? null) === JSON.stringify(gloves ?? null);
+/** Whether the loaded worn gloves are the pair asked for (they only show on arms); their pattern and float are a repaint. */
+const sameGloves = (worn, gloves, armed) => !armed || ((worn?.weapon ?? null) === (gloves?.weapon ?? null) && (worn?.paint ?? null) === (gloves?.paint ?? null));
 
 class SkinViewer extends HTMLElement {
   static observedAttributes = ["assets", "quality", "background", ...ITEM_ATTRIBUTES];
@@ -87,12 +87,17 @@ class SkinViewer extends HTMLElement {
     });
     this.visibilityObserver.observe(this);
     this.attachControls();
+    // wheel="click": the wheel zooms only once the viewer has been clicked, until a click elsewhere
+    // (a page that scrolls past the viewer is not caught by it)
+    this.outside = e => { if (!e.composedPath().includes(this)) this.active = false; };
+    document.addEventListener("pointerdown", this.outside, true);
     this.update();
   }
 
   disconnectedCallback() {
     this.resizeObserver?.disconnect();
     this.visibilityObserver?.disconnect();
+    document.removeEventListener("pointerdown", this.outside, true);
     // Browsers keep only a few WebGL contexts alive: free this one when the element leaves the
     // page (unless it is only moved, i.e. connected again right away).
     setTimeout(() => {
@@ -102,7 +107,8 @@ class SkinViewer extends HTMLElement {
     }, 0);
   }
 
-  attributeChangedCallback(name) {
+  attributeChangedCallback(name, old, value) {
+    if (old === value) return;  // set again to the same value: nothing to redo (a scene's video would start over)
     if (name === "background") {
       this.applyBackground();
       return;
@@ -169,6 +175,7 @@ class SkinViewer extends HTMLElement {
       this.resize();
       this.applyBackground();
     }
+    this.engine.fill = Number(this.getAttribute("fill")) || 1;
     const own = this.item;
     const index = inspect || own.gloves ? await this.engine.fetchJson("index.json") : null;
     const gloves = own.gloves ? parseGloves(own.gloves, index) : null;
@@ -245,12 +252,15 @@ class SkinViewer extends HTMLElement {
   inspectClock() {
     const p = this.playback;
     const duration = this.engine.inspectDuration();
-    const t = Math.min(duration, ((p.pausedAt ?? performance.now()) - p.start) / 1000);
+    const elapsed = ((p.pausedAt ?? performance.now()) - p.start) / 1000;
+    // once over, the hands keep moving where the weapon has an idle loop (knives)
+    const idles = this.engine.inspectIdles();
+    const t = idles ? elapsed : Math.min(duration, elapsed);
     if (t >= duration && !p.ended && p.pausedAt === null) {
       p.ended = true;
       this.dispatchEvent(new CustomEvent("inspect-end"));
     }
-    return { t, moving: p.pausedAt === null && t < duration };
+    return { t, moving: p.pausedAt === null && (idles || t < duration) };
   }
 
   /** Repaints every frame while the item moves by itself (a liquid) and is on screen. */
@@ -405,6 +415,7 @@ class SkinViewer extends HTMLElement {
     this.canvas.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no auto-scroll
     this.canvas.addEventListener("auxclick", e => e.preventDefault());
     this.canvas.addEventListener("pointerdown", e => {
+      this.active = true;
       this.canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
       moving = e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey);
@@ -440,7 +451,7 @@ class SkinViewer extends HTMLElement {
     this.canvas.addEventListener("pointercancel", release);
     this.canvas.addEventListener("wheel", e => {
       const o = orbit();
-      if (!o) return;
+      if (!o || (this.getAttribute("wheel") === "click" && !this.active)) return;  // the page scrolls
       e.preventDefault();
       this.zoomAt(Math.exp(e.deltaY * 0.001), e.clientX, e.clientY);  // towards the pointer
       redraw();

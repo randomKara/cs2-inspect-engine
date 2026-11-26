@@ -26,127 +26,199 @@
 <link rel="preload" as="fetch" crossorigin href="../assets/thumbs.json">
 <link rel="preload" as="fetch" crossorigin href="../assets/environments/index.json">
 <style>
-  :root { --bg: #0e1014; --panel: rgba(22, 25, 31, 0.92); --line: #2b303a; --text: #e7e9ec; --muted: #8a909b; --accent: #e8b04b; --tile: #151920; }
+  :root { --bg: #0e1014; --panel: rgba(18, 21, 27, 0.78); --line: rgba(255, 255, 255, 0.12); --text: #e7e9ec; --muted: #9aa0ab; --accent: #e8b04b; --tile: #151920; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
-  body { display: flex; flex-direction: column; height: 100dvh; background: radial-gradient(circle at 50% 40%, #232833, var(--bg) 70%);
-    color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 16px; padding: 12px 16px 0; position: relative; z-index: 5; }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
-  #search { flex: 1; max-width: 560px; margin: 0 auto; height: 36px; padding: 0 14px 0 36px; border-radius: 18px;
-    background: #11141a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238a909b' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l4 4'/%3E%3C/svg%3E") 12px 50% no-repeat; }
-  #status { color: var(--muted); font-size: 12px; text-align: right; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #status.error { color: #ff8a7a; white-space: normal; }
-  .stage { position: relative; flex: 1; min-height: 0; }
+  body { background: radial-gradient(circle at 50% 40%, #232833, var(--bg) 70%); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  /* the item fills the page; everything else floats over it */
+  .stage { position: fixed; inset: 0; }
   skin-viewer { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
-  .tools { position: absolute; top: 12px; right: 16px; display: flex; gap: 8px; z-index: 2; }
-  .tools button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line);
-    background: var(--panel); color: var(--text); cursor: pointer; padding: 0; }
-  .tools button:hover, .iconsel:hover, .iconbtn:hover { border-color: var(--muted); }
-  .iconsel, .iconbtn { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px;
-    border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
-  .tools > * { flex: none; }
-  .tools label { display: grid; gap: 0; font-size: inherit; }
-  .iconsel select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
-  .tools button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
-  .tools button:disabled { opacity: 0.35; cursor: default; }
-  #stats { position: absolute; left: 16px; top: 12px; z-index: 2; font: 12px ui-monospace, monospace; color: var(--muted);
-    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; white-space: pre; }
-  .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); color: var(--muted); font-size: 12px;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; pointer-events: none; }
-  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
-  form { width: min(1320px, calc(100% - 32px)); margin: 8px auto 14px; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 8px 10px;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-  label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; flex: 1 1 140px; min-width: 0; }
-  label.wide { flex: 1 1 170px; }
-  label.narrow { flex: 0 1 90px; }
-  form > .pick { flex: 1.4 1 200px; width: auto; height: 32px; }
-  label[hidden] { display: none; }
-  input, select, .pick { width: 100%; height: 32px; padding: 0 9px; color: var(--text); background: #11141a; border: 1px solid var(--line);
-    border-radius: 7px; font: inherit; outline: none; }
-  input:focus, select:focus, .pick:focus { border-color: var(--accent); }
-  input[type=range] { padding: 0; accent-color: var(--accent); background: none; border: 0; }
-  .pick { display: flex; align-items: center; gap: 8px; cursor: pointer; text-align: left; }
-  .pick img { height: 24px; width: 32px; object-fit: contain; flex: none; }
-  .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .wear { display: flex; gap: 6px; align-items: center; }
-  .wear input[type=number] { width: 78px; flex: none; }
-  select:disabled, input:disabled { opacity: 0.45; }
+  header { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; z-index: 5; pointer-events: none; }
+  header > * { pointer-events: auto; }
+  .title { flex: 1 1 0; min-width: 0; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); pointer-events: none; }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+  #status { color: var(--text); opacity: 0.75; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status.error { color: #ff8a7a; opacity: 1; white-space: normal; }
+  .glass { background: var(--panel); border: 1px solid var(--line); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  #search { flex: 0 1 460px; height: 40px; padding: 0 14px 0 38px; border-radius: 20px; color: var(--text); font: inherit; outline: none;
+    background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239aa0ab' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l4 4'/%3E%3C/svg%3E") 14px 50% no-repeat;
+    border: 1px solid var(--line); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  #search:focus { border-color: var(--accent); }
+  .tools { flex: 1 1 0; display: flex; justify-content: flex-end; gap: 6px; }
+  .icon { position: relative; flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; padding: 0;
+    color: var(--text); cursor: pointer; }
+  .icon:hover, .chip:hover { border-color: var(--muted); }
+  .icon select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+  .icon[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .icon:disabled { opacity: 0.35; cursor: default; }
+  #stats { position: absolute; left: 16px; top: 64px; z-index: 2; font: 12px ui-monospace, monospace; color: var(--muted);
+    border-radius: 8px; padding: 6px 10px; white-space: pre; }
+  .hint { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); color: var(--text); opacity: 0.85; font-size: 12px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); pointer-events: none; white-space: nowrap; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; padding: 0 4px; }
+
+  /* three bars along the bottom: the item held (pattern, float, inspect animations), the gloves worn
+     (pattern, float) and the agent; then Reset */
+  #bars { position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 3; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px;
+    max-width: 1900px; margin: 0 auto; pointer-events: none; }
+  #bars > * { pointer-events: auto; }
+  .bar { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 16px; min-width: 0; }
+  #controls { flex: 2 1 620px; max-width: 1000px; }
+  #glovesBar { flex: 1.5 1 440px; max-width: 760px; }
+  #agentBar { flex: 0 1 auto; }
+  #bars [hidden] { display: none !important; }
+  .chip { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; min-width: 0; border-radius: 10px; border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.06); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+  .chip img { height: 26px; width: 34px; object-fit: contain; flex: none; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip select { background: none; border: 0; color: inherit; font: inherit; outline: none; cursor: pointer; max-width: 150px; text-overflow: ellipsis; }
+  .chip select option { background: #151920; }
+  #pick { max-width: 280px; font-weight: 500; flex: 0 1 auto; }
+  #glovesPick { max-width: 220px; flex: 0 1 auto; }
+  .chip small { color: var(--muted); font-size: 12px; }
+  .field { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.06);
+    color: var(--muted); font-size: 12px; }
+  .field input[type=range] { flex: 1; min-width: 40px; width: 0; margin: 0; }
+  .field input[type=number] { width: 58px; height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid transparent; background: rgba(0, 0, 0, 0.3);
+    color: var(--text); font: inherit; font-size: 13px; outline: none; -moz-appearance: textfield; appearance: textfield; }
+  .field input[type=number]::-webkit-inner-spin-button { display: none; }
+  .field input[type=number]:focus { border-color: var(--accent); }
+  /* pattern and float: a bar with a white mark on the value; the float's in the colours of the wear tiers (Factory New to Battle-Scarred), a white mark on the value */
+  input.wearbar { -webkit-appearance: none; appearance: none; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.22); cursor: pointer; outline: none; }
+  input.wearbar::-webkit-slider-runnable-track { height: 8px; background: none; }
+  input.wearbar::-moz-range-track { height: 8px; background: none; }
+  input.wearbar::-webkit-slider-thumb { -webkit-appearance: none; width: 5px; height: 20px; margin-top: -6px; border-radius: 3px; border: 0; background: #fff;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.6); }
+  input.wearbar::-moz-range-thumb { width: 5px; height: 20px; border-radius: 3px; border: 0; background: #fff;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.6); }
+  input.wearbar:focus-visible::-webkit-slider-thumb { background: var(--accent); }
+  .seg { display: flex; gap: 2px; height: 36px; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); }
+  .seg span { align-self: center; padding: 0 6px 0 7px; color: var(--muted); font-size: 12px; }
+  .seg button { min-width: 30px; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed=true] { background: var(--accent); color: #111; font-weight: 600; }
+  #reset, #barsToggle { width: 48px; height: 48px; border-radius: 16px; }
+  #barsToggle { display: none; }
+  #barsToggle svg { transition: transform 0.15s; }
+  #bars.open #barsToggle svg { transform: rotate(180deg); }
   a { color: var(--accent); }
 
   /* the item menu: categories, then a grid of the game's inventory images */
-  #menu { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: rgba(12, 14, 18, 0.96);
-    border-top: 1px solid var(--line); }
-  #menu[hidden] { display: none; }
+  #menu { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; padding-top: 64px; background: rgba(12, 14, 18, 0.96); }
+  #menu[hidden], #glovesPanel[hidden] { display: none; }
   .menubar { display: flex; align-items: center; gap: 6px; padding: 10px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-  .menubar button { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line); background: var(--tile); color: var(--text);
-    font: inherit; font-size: 13px; cursor: pointer; }
-  .menubar button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .menubar button, .types button { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line); background: var(--tile); color: var(--text);
+    font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .menubar button[aria-pressed=true], .types button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   .menubar .close { margin-left: auto; }
   .crumb { color: var(--muted); font-size: 13px; padding: 8px 16px 0; }
   .crumb button { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
   .grid { flex: 1; overflow: auto; padding: 12px 16px 20px; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); align-content: start; }
-  .tile { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--tile);
+  .tile { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--tile);
     color: var(--text); cursor: pointer; text-align: left; font: inherit; min-width: 0; }
   .tile:hover, .tile:focus { border-color: var(--accent); outline: none; }
   .tile img, .tile .noimg { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
-  .tile .noimg { display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+  .tile .noimg { display: grid; place-items: center; color: var(--muted); font-size: 12px; text-align: center; }
   .tile b { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tile small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tile.current { border-color: var(--accent); }
-  .tile { position: relative; }
   .tile .wearbtn { position: absolute; top: 6px; left: 6px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px;
     border: 1px solid var(--line); background: var(--panel); color: var(--text); }
   .tile .wearbtn:hover { border-color: var(--accent); color: var(--accent); }
   .tile .wearbtn[aria-pressed=true] { border-color: var(--accent); color: #111; background: var(--accent); }
-  .banner { color: var(--accent); font-size: 13px; padding: 8px 16px 0; }
-  .banner[hidden] { display: none; }
-  body.ui-none header, body.ui-none form, body.ui-none .tools, body.ui-none .hint { display: none; }
   .empty { color: var(--muted); padding: 24px 16px; }
-  @media (max-width: 640px) { label, label.wide { flex: 1 1 45%; } h1 { display: none; } form { margin-bottom: 10px; } .hint { display: none; }
-    .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
+
+  /* the gloves worn: a panel over the bar, the item stays in view and changes as they are picked */
+  #glovesPanel { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 3; width: min(560px, 100%); max-height: min(430px, 60vh);
+    display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; }
+  .types { display: flex; gap: 6px; padding: 10px; overflow-x: auto; flex: none; scrollbar-width: thin; }
+  #glovesGrid { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 10px; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-content: start; }
+  #glovesGrid .tile { padding: 6px; background: rgba(255, 255, 255, 0.05); }
+  #glovesGrid .tile b { font-size: 12px; }
+  .types .close { margin-left: auto; flex: none; }
+
+  body.ui-none header, body.ui-none #bars { display: none; }
+  @media (max-width: 760px) {
+    h1, .hint { display: none; }
+    .title { display: none; }
+    header { padding: 8px; gap: 6px; }
+    #search { flex: 1 1 0; min-width: 0; height: 36px; }
+    .tools { flex: none; gap: 4px; }
+    .tools .icon { width: 36px; height: 36px; }
+    #bars { left: 8px; right: 8px; bottom: 8px; gap: 6px; }
+    .bar { flex-wrap: wrap; padding: 5px; gap: 5px; }
+    #controls, #glovesBar { flex: 1 1 100%; }
+    #pick, #glovesPick { flex: 1 1 40%; max-width: none; }
+    #glovesPick { flex-basis: 100%; }
+    .seg { order: 1; }
+    .field { order: 2; }
+    .field { flex: 1 1 40%; padding-left: 8px; gap: 6px; }
+    .field input[type=number] { width: 46px; }
+    #agentBar { flex: 1 1 0; }
+    #agentBar .chip { min-width: 0; }
+    #agentBar .chip, #agentBar select { width: 100%; max-width: none; }
+    #reset, #barsToggle { width: 46px; height: 46px; }
+    /* a small screen: the bars are folded into the item's name and a button that unfolds them */
+    #barsToggle { display: grid; order: 9; }
+    #bars:not(.open) .field, #bars:not(.open) .seg, #bars:not(.open) #glovesBar, #bars:not(.open) #agentBar, #bars:not(.open) #reset { display: none; }
+    #bars:not(.open) #controls { flex: 1 1 0; }
+    #bars:not(.open) #pick { flex: 1 1 100%; }
+    #glovesPanel { max-height: 40vh; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  }
 </style>
 <script type="module" src="../viewer/skin-viewer.js"></script>
 </head>
 <body>
-<header>
-  <h1>CS2 Inspect Engine</h1>
-  <input id="search" type="search" placeholder="Search an item, or paste an inspect link" autocomplete="off" aria-label="Search items or paste an inspect link">
-  <div id="status">Loading…</div>
-</header>
 <div class="stage">
   <skin-viewer id="viewer" assets="../assets/"></skin-viewer>
-  <div class="tools">
-    <button id="itemBtn" type="button" title="The item alone" aria-pressed="true" aria-label="The item alone">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
-    <button id="equip" type="button" title="Held by an agent" aria-pressed="false" aria-label="Held by an agent">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7m0 0l-3 6m3-6l3 6M7 11h10"/></svg></button>
-    <button id="fpBtn" type="button" title="Inspect in first person (F)" aria-pressed="false" aria-label="Inspect in first person">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-1.5a1.5 1.5 0 013 0V11m0-.5a1.5 1.5 0 013 0V12m0 0a1.5 1.5 0 013 0v3a7 7 0 01-7 7h-1a7 7 0 01-6-3.5L3.5 14a1.5 1.5 0 012.6-1.5L8 15"/></svg></button>
-    <label class="iconsel" title="Background"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>
-      <select id="bg" aria-label="Background"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
-      <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
-    <a id="shot" class="iconbtn" href="#" target="_blank" rel="noopener" title="Open a full-size render" aria-label="Open a full-size render">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg></a>
-  </div>
-  <div class="hint" id="hint"></div>
+  <header>
+    <div class="title"><h1>CS2 Inspect Engine</h1><div id="status">Loading…</div></div>
+    <input id="search" type="search" placeholder="Search an item, or paste an inspect link" autocomplete="off" aria-label="Search items or paste an inspect link">
+    <div class="tools">
+      <button id="itemBtn" class="icon glass" type="button" title="The item alone" aria-pressed="true" aria-label="The item alone">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
+      <button id="equip" class="icon glass" type="button" title="Held by an agent" aria-pressed="false" aria-label="Held by an agent">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7m0 0l-3 6m3-6l3 6M7 11h10"/></svg></button>
+      <button id="fpBtn" class="icon glass" type="button" title="Inspect in first person (F)" aria-pressed="false" aria-label="Inspect in first person">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-1.5a1.5 1.5 0 013 0V11m0-.5a1.5 1.5 0 013 0V12m0 0a1.5 1.5 0 013 0v3a7 7 0 01-7 7h-1a7 7 0 01-6-3.5L3.5 14a1.5 1.5 0 012.6-1.5L8 15"/></svg></button>
+      <label class="icon glass" title="Background"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>
+        <select id="bg" aria-label="Background"><option value="studio">Studio</option><option value="night">Night</option><option value="dusk">Dusk</option>
+        <option value="forest">Forest</option><option value="light">Light</option><option value="transparent">None</option></select></label>
+      <a id="shot" class="icon glass" href="#" target="_blank" rel="noopener" title="Open a full-size render" aria-label="Open a full-size render">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg></a>
+    </div>
+  </header>
   <div id="menu" hidden>
     <div class="menubar" id="cats"></div>
-    <div class="banner" id="banner" hidden>Choose the gloves to wear</div>
     <div class="crumb" id="crumb" hidden></div>
     <div class="grid" id="grid"></div>
   </div>
+  <div id="bars">
+    <div class="hint" id="hint"></div>
+    <div id="glovesPanel" class="glass" hidden>
+      <div class="types" id="gloveTypes"></div>
+      <div id="glovesGrid"></div>
+    </div>
+    <form id="controls" class="bar glass" autocomplete="off" onsubmit="return false">
+      <button type="button" class="chip" id="pick" title="Change the item"><img id="pickImg" alt=""><span id="pickName"></span></button>
+      <div class="field" id="seedField"><span>Pattern</span><input id="seedRange" class="wearbar" type="range" min="0" max="1000" step="1" aria-label="Pattern"><input id="seed" type="number" min="0" max="1000" step="1" value="0" aria-label="Pattern number"></div>
+      <div class="field" id="wearField"><span>Float</span><input id="wearRange" class="wearbar" type="range" min="0" max="1" step="0.001" aria-label="Float"><input id="wear" type="number" min="0" max="1" step="0.001" aria-label="Float value"></div>
+      <div class="seg" id="clips" role="group" aria-label="Inspect animation" hidden></div>
+    </form>
+    <form id="glovesBar" class="bar glass" autocomplete="off" onsubmit="return false">
+      <button type="button" class="chip" id="glovesPick" title="Gloves worn" aria-haspopup="true"><img id="glovesImg" alt=""><small>Gloves</small><span id="glovesName"></span></button>
+      <div class="field" id="gSeedField"><span>Pattern</span><input id="gSeedRange" class="wearbar" type="range" min="0" max="1000" step="1" aria-label="Gloves pattern"><input id="gSeed" type="number" min="0" max="1000" step="1" aria-label="Gloves pattern number"></div>
+      <div class="field" id="gWearField"><span>Float</span><input id="gWearRange" class="wearbar" type="range" min="0.06" max="0.8" step="0.001" aria-label="Gloves float"><input id="gWear" type="number" min="0" max="1" step="0.001" aria-label="Gloves float value"></div>
+    </form>
+    <div id="agentBar" class="bar glass"><label class="chip" id="agentLabel" title="Agent"><small>Agent</small><select id="agent" aria-label="Agent"></select></label></div>
+    <button type="button" class="icon glass" id="barsToggle" title="Settings" aria-label="Show or hide the settings" aria-expanded="false" aria-controls="bars">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button type="button" class="icon glass" id="reset" title="Reset" aria-label="Reset">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 108-8 8.5 8.5 0 00-6 2.6L4 9m0-5v5h5"/></svg></button>
+  </div>
 </div>
-
-<form id="controls" autocomplete="off" onsubmit="return false">
-  <button type="button" class="pick" id="pick" title="Change the item"><img id="pickImg" alt=""><span id="pickName"></span></button>
-  <label class="wide">Finish <select id="paint"></select></label>
-  <label class="narrow">Pattern <input id="seed" type="number" min="0" max="1000" step="1" value="0"></label>
-  <label class="wide">Float <span class="wear"><input id="wearRange" type="range" min="0" max="1" step="0.001"><input id="wear" type="number" min="0" max="1" step="0.001"></span></label>
-  <label class="wide" id="agentLabel">Agent <select id="agent"></select></label>
-  <label class="wide" id="glovesLabel">Gloves <button type="button" class="pick" id="glovesPick" title="Change the gloves worn"><img id="glovesImg" alt=""><span id="glovesName"></span></button></label>
-  <label class="wide" id="clipLabel" hidden>Animation <select id="clip"></select></label>
-</form>
 
 <script type="module">
 import { decodeInspectLink, encodeInspectLink, itemFromInspect } from "../core/inspect.js";
@@ -202,9 +274,12 @@ for (const e of entries) e.text = fold(`${e.name} ${e.sub}`);
 // -- state ---------------------------------------------------------------------------------------
 const state = { weapon: "weapon_ak47", paint: "aq_oiled", seed: 661, wear: 0.15, stickers: [], keychains: [], inspect: null,
   view: "item", agent: null, clip: null, customName: null, gloves: null };
+let initial = { seed: state.seed, wear: state.wear };  // the item as it was chosen: what Reset goes back to
+let clipList = [];  // the weapon's inspect animations
 const agents = items.filter(it => it.kind === "agent").sort((a, b) => a.displayName.localeCompare(b.displayName));
 $("agent").innerHTML = agents.map(it => `<option value="${it.key}">${esc(it.displayName)}</option>`).join("");
-state.agent = (agents.find(it => it.key === "item_4613") ?? agents[0])?.key ?? null;  // Bloody Darryl by default
+const defaultAgent = (agents.find(it => it.key === "item_4613") ?? agents[0])?.key ?? null;  // Bloody Darryl
+state.agent = defaultAgent;
 $("agent").value = state.agent ?? "";
 
 try {  // the game's scenes (its menu backgrounds), when the assets have them
@@ -243,32 +318,57 @@ const sameGloveFinish = (key, paint) => state.gloves?.weapon === key && state.gl
 function wearGloves(key, paint) {
   // the gloves on screen keep their pattern and float
   const own = state.weapon === key && state.paint === paint ? { seed: state.seed, wear: state.wear } : {};
-  state.gloves = key ? parseGloves({ weapon: key, paint, seed: 0, wear: 0.15, ...own }) : null;
+  const range = index.paints[paint]?.wear ?? [0, 1];
+  const wear = Math.min(range[1], Math.max(range[0], state.gloves?.wear ?? 0.15));  // the float chosen stays from one pair to the next
+  state.gloves = key ? parseGloves({ weapon: key, paint, seed: state.gloves?.seed ?? 0, wear, ...own }) : null;
   if (holdable() && view() === "item") state.view = "fp";  // gloves only show on arms
   apply();
 }
 
 function showGloves() {
   const g = state.gloves, it = g && byKey.get(g.weapon), p = g && index.paints[g.paint];
-  $("glovesName").textContent = it ? `★ ${it.displayName}${p ? " | " + p.displayName : ""}` : "Agent's own";
+  $("glovesName").textContent = it ? (p ? p.displayName : it.displayName) : "Agent's own";
+  $("glovesPick").title = it ? `Gloves worn: ${it.displayName}${p ? " | " + p.displayName : ""}` : "Gloves worn: the agent's own";
   const img = g ? thumb(`${g.weapon}/${g.paint}`) ?? thumb(g.weapon) : null;
   $("glovesImg").src = img ?? "";
   $("glovesImg").hidden = !img;
+  // their own pattern and float
+  $("gSeedField").hidden = $("gWearField").hidden = !g;
+  if (!g) return;
+  const range = p?.wear ?? [0.06, 0.8];
+  $("gWearRange").min = $("gWear").min = range[0];
+  $("gWearRange").max = $("gWear").max = range[1];
+  paintWearBar($("gWearRange"), range[0], range[1]);
+  $("gSeed").value = $("gSeedRange").value = g.seed;
+  $("gWear").value = $("gWearRange").value = +g.wear.toFixed(4);
+  $("gWearField").title = tierOf(g.wear);
 }
 
-function fillPaints() {
+// the wear tiers: where each ends, and its colour on the float bar
+const TIERS = [[0.07, "#22c55e", "Factory New"], [0.15, "#a3e635", "Minimal Wear"], [0.38, "#facc15", "Field-Tested"], [0.45, "#fb923c", "Well-Worn"], [1, "#ef4444", "Battle-Scarred"]];
+/** Colours a float bar for the range [min, max] of a finish: one colour per tier, blended over a short stretch where two meet. */
+function paintWearBar(input, min, max) {
+  const at = v => ((v - min) / (max - min)) * 100, blend = 1.2, stops = [];
+  let from = 0;
+  for (const [end, colour] of TIERS) {
+    const a = Math.max(0, at(from)), b = Math.min(100, at(end));
+    if (b > a) stops.push(`${colour} ${(a > 0 ? a + blend : 0).toFixed(1)}%`, `${colour} ${(b < 100 ? b - blend : 100).toFixed(1)}%`);
+    from = end;
+  }
+  input.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
+}
+const tierOf = wear => TIERS.find(t => wear < t[0])?.[2] ?? "Battle-Scarred";
+
+/** Keeps the finish valid for the item, and shows only the settings the item has. */
+function checkPaint() {
   const it = byKey.get(state.weapon);
-  const paints = it?.kind === "weapon" || it?.kind === "gloves" ? paintsOf.get(state.weapon) ?? [] : [];
-  const none = it?.kind !== "weapon" && it?.kind !== "gloves";
-  $("paint").innerHTML = (none ? `<option value="">—</option>` : it.kind === "weapon" ? `<option value="">Vanilla</option>` : "") +
-    paints.map(k => `<option value="${k}">${esc(index.paints[k].displayName)}</option>`).join("");
-  $("paint").disabled = none;
+  const painted = it?.kind === "weapon" || it?.kind === "gloves";
+  const paints = painted ? paintsOf.get(state.weapon) ?? [] : [];
   if (!paints.includes(state.paint)) state.paint = it?.kind === "gloves" ? paints[0] ?? null : null;
-  $("paint").value = state.paint ?? "";
   const charm = it?.kind === "charm";
-  $("seed").max = charm ? 100000 : 1000;
-  $("seed").disabled = none && !charm;
-  $("wear").disabled = $("wearRange").disabled = none;
+  $("seed").max = $("seedRange").max = charm ? 100000 : 1000;
+  $("seedField").hidden = !painted && !charm;
+  $("wearField").hidden = !painted;
 }
 
 function showPick() {
@@ -282,13 +382,15 @@ function showPick() {
 
 function apply() {
   const it = byKey.get(state.weapon);
-  fillPaints();
+  checkPaint();
   showPick();
   const range = index.paints[state.paint]?.wear ?? [0, 1];
   $("wearRange").min = $("wear").min = range[0];
   $("wearRange").max = $("wear").max = range[1];
   state.wear = Math.min(range[1], Math.max(range[0], state.wear));
-  $("seed").value = state.seed;
+  paintWearBar($("wearRange"), range[0], range[1]);
+  $("wearField").title = tierOf(state.wear);
+  $("seed").value = $("seedRange").value = state.seed;
   $("wear").value = $("wearRange").value = +state.wear.toFixed(4);
   viewer.removeAttribute("inspect");
   for (const k of ["weapon", "seed", "wear"]) viewer.setAttribute(k, state[k]);
@@ -308,15 +410,16 @@ function apply() {
   const wearing = v !== "item" && it?.kind === "weapon" && state.gloves;
   if (wearing) viewer.setAttribute("gloves", glovesText(state.gloves)); else viewer.removeAttribute("gloves");
   showGloves();
-  $("glovesLabel").hidden = v === "item" || it?.kind !== "weapon";
+  $("glovesBar").hidden = v === "item" || it?.kind !== "weapon";
+  if ($("glovesBar").hidden) closeGloves(); else if (!$("glovesPanel").hidden) drawGloves();
   if (state.paint) viewer.setAttribute("paint", state.paint); else viewer.removeAttribute("paint");
   $("itemBtn").setAttribute("aria-pressed", v === "item");
   $("equip").setAttribute("aria-pressed", v === "equipped");
   $("fpBtn").setAttribute("aria-pressed", v === "fp");
   $("equip").disabled = !holdable();
   $("fpBtn").disabled = !inspectable();
-  $("clipLabel").hidden = v !== "fp" || $("clip").options.length < 2;
-  $("agentLabel").hidden = v === "item";
+  showClips();
+  $("agentBar").hidden = v === "item";
   $("hint").innerHTML = !inspectable() ? "Drag to turn · scroll to zoom"
     : v === "fp" ? "<kbd>F</kbd> inspect again · <kbd>Space</kbd> pause · <kbd>Esc</kbd> back"
     : "<kbd>F</kbd> inspect in first person · drag to turn · scroll to zoom";
@@ -345,6 +448,7 @@ function fromLink(link) {
   Object.assign(state, { weapon: item.weapon, paint: item.paint, seed: item.seed, wear: item.wear,
     stickers: item.stickers ?? [], keychains: item.keychains ?? [], inspect: link, customName: item.customName ?? null });
   if (item.weapon === "@card" || item.weapon === "@icon") state.view = "item";
+  initial = { seed: state.seed, wear: state.wear };
 }
 
 /** Shows another item (a weapon with a finish, gloves, an agent...). */
@@ -365,6 +469,7 @@ function choose(key, paint) {
   leaveLink();
   state.seed = Math.min(state.seed, it.kind === "charm" ? 100000 : 1000);
   apply();
+  initial = { seed: state.seed, wear: state.wear };
 }
 
 // -- the menu --------------------------------------------------------------------------------------
@@ -373,17 +478,16 @@ $("cats").innerHTML = CATEGORIES.map(([k, l]) => `<button type="button" data-cat
   `<button type="button" class="close" id="menuClose" aria-label="Close">✕</button>`;
 
 function tile(e) {
-  const cur = menu.gloves ? (e.key ? sameGloveFinish(e.key, e.paint) : !state.gloves) : e.key === state.weapon && (e.paint ?? null) === (state.paint ?? null);
-  const img = e.img ? `<img loading="lazy" src="${e.img}" alt="">` : `<span class="noimg">${e.key ? "No image" : "Agent's own gloves"}</span>`;
+  const cur = e.key === state.weapon && (e.paint ?? null) === (state.paint ?? null);
+  const img = e.img ? `<img loading="lazy" fetchpriority="low" src="${e.img}" alt="">` : `<span class="noimg">No image</span>`;
   // a glove finish: a button in its corner wears it (the item shown stays)
-  const worn = e.paint && byKey.get(e.key)?.kind === "gloves" && !menu.gloves
+  const worn = e.paint && byKey.get(e.key)?.kind === "gloves"
     ? `<span class="wearbtn" role="button" data-wear="1" title="Wear these gloves" aria-label="Wear these gloves" aria-pressed="${sameGloveFinish(e.key, e.paint)}">${WEAR_ICON}</span>` : "";
   return `<button type="button" class="tile${cur ? " current" : ""}" data-key="${e.key}" data-paint="${e.paint ?? ""}" data-open="${e.open ? 1 : ""}">${worn}${img}<b>${esc(e.name)}</b>${e.sub ? `<small>${esc(e.sub)}</small>` : ""}</button>`;
 }
 
 function drawMenu() {
   for (const b of $("cats").querySelectorAll("[data-cat]")) b.setAttribute("aria-pressed", b.dataset.cat === menu.cat && !menu.query);
-  $("banner").hidden = !menu.gloves;
   const q = menu.query ? fold(menu.query).split(/\s+/).filter(Boolean) : null;
   let list;
   $("crumb").hidden = true;
@@ -405,32 +509,27 @@ function drawMenu() {
       return { key: it.key, paint: null, name: star(it) + it.displayName, sub: open ? `${n} finishes` : "", img, open };
     });
   }
-  if (menu.gloves) {  // choosing gloves to wear: their finishes only, and the agent's own first
-    list = (q ? list : menu.weapon ? list : entries.filter(e => e.it.kind === "gloves")).filter(e => e.paint && e.it.kind === "gloves");
-    if (!q) list.unshift({ key: "", paint: null, name: "Agent's own gloves", sub: "", img: null });
-  }
   $("grid").innerHTML = list.length ? list.map(tile).join("") : `<div class="empty">Nothing found.</div>`;
   $("grid").scrollTop = 0;
 }
 
-function openMenu(cat, gloves = false) {
+function openMenu(cat) {
   const it = byKey.get(state.weapon);
-  menu.gloves = gloves;
-  if (gloves) cat = "gloves";
+  closeGloves();
   menu.cat = cat ?? it?.cat ?? "rifles";
   menu.weapon = cat ? null : (it?.kind === "weapon" || it?.kind === "gloves") ? state.weapon : null;
   menu.query = $("search").value.trim();
   $("menu").hidden = false;
   drawMenu();
 }
-const closeMenu = () => { $("menu").hidden = true; menu.gloves = false; };
+// closing drops the tiles: thumbnails still downloading stop, and leave the line to the item chosen
+const closeMenu = () => { $("menu").hidden = true; $("grid").innerHTML = ""; };
 
 $("cats").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.id === "menuClose") return closeMenu();
   menu.cat = b.dataset.cat; menu.weapon = null; menu.query = ""; $("search").value = "";
-  if (menu.cat !== "gloves") menu.gloves = false;
   drawMenu();
 });
 $("crumb").addEventListener("click", e => { if (e.target.id === "back") { menu.weapon = null; drawMenu(); } });
@@ -438,7 +537,6 @@ $("grid").addEventListener("click", e => {
   const t = e.target.closest(".tile");
   if (!t) return;
   if (e.target.closest("[data-wear]")) { wearGloves(t.dataset.key, t.dataset.paint); drawMenu(); return; }
-  if (menu.gloves) { wearGloves(t.dataset.key || null, t.dataset.paint || null); $("search").value = ""; closeMenu(); return; }
   if (t.dataset.open) { menu.weapon = t.dataset.key; drawMenu(); return; }
   choose(t.dataset.key, t.dataset.paint || null);
   $("search").value = "";
@@ -458,7 +556,58 @@ $("grid").addEventListener("pointerover", e => {
   }, 80);
 });
 $("pick").addEventListener("click", () => openMenu());
-$("glovesPick").addEventListener("click", () => openMenu(null, true));
+
+// -- the gloves worn: a panel over the bar (the kinds of gloves, then their finishes) -------------------
+const gloveKinds = items.filter(it => it.kind === "gloves");
+let gloveKind = null;
+function drawGloves() {
+  const g = state.gloves;
+  gloveKind = gloveKinds.some(it => it.key === gloveKind) ? gloveKind : g?.weapon ?? gloveKinds[0]?.key;
+  $("gloveTypes").innerHTML = gloveKinds.map(it =>
+    `<button type="button" data-kind="${it.key}" aria-pressed="${it.key === gloveKind}">${esc(it.displayName.replace(/ Gloves$/, ""))}</button>`).join("") +
+    `<button type="button" class="close" id="glovesClose" aria-label="Close">✕</button>`;
+  const own = `<button type="button" class="tile${g ? "" : " current"}" data-key=""><span class="noimg">Agent's own</span><b>Default</b></button>`;
+  $("glovesGrid").innerHTML = own + (paintsOf.get(gloveKind) ?? []).map(p => {
+    const img = thumb(`${gloveKind}/${p}`) ?? thumb(gloveKind);
+    return `<button type="button" class="tile${sameGloveFinish(gloveKind, p) ? " current" : ""}" data-key="${gloveKind}" data-paint="${p}">` +
+      `${img ? `<img loading="lazy" fetchpriority="low" src="${img}" alt="">` : `<span class="noimg">No image</span>`}<b>${esc(index.paints[p].displayName)}</b></button>`;
+  }).join("");
+}
+function closeGloves() { $("glovesPanel").hidden = true; }
+$("glovesPick").addEventListener("click", () => {
+  if (!$("glovesPanel").hidden) return closeGloves();
+  gloveKind = state.gloves?.weapon ?? null;
+  $("glovesPanel").hidden = false;
+  drawGloves();
+});
+$("gloveTypes").addEventListener("click", e => {
+  if (e.target.closest("#glovesClose")) return closeGloves();
+  const b = e.target.closest("[data-kind]");
+  if (b) { gloveKind = b.dataset.kind; drawGloves(); $("glovesGrid").scrollTop = 0; }
+});
+$("glovesGrid").addEventListener("click", e => {
+  const t = e.target.closest(".tile");
+  if (t) wearGloves(t.dataset.key || null, t.dataset.paint || null);  // apply() draws the panel again
+});
+// the gloves' own pattern and float: painted as the bar moves, nothing reloads and the animation goes on
+function glovesLive() {
+  viewer.setAttribute("gloves", glovesText(state.gloves));
+  $("gWearField").title = tierOf(state.gloves.wear);
+}
+$("gSeedRange").addEventListener("input", () => { if (!state.gloves) return; state.gloves.seed = Number($("gSeedRange").value); $("gSeed").value = state.gloves.seed; glovesLive(); });
+$("gWearRange").addEventListener("input", () => { if (!state.gloves) return; state.gloves.wear = Number($("gWearRange").value); $("gWear").value = state.gloves.wear; glovesLive(); });
+for (const id of ["gSeedRange", "gWearRange"]) $(id).addEventListener("change", apply);
+$("gSeed").addEventListener("change", () => { if (!state.gloves) return; state.gloves.seed = Math.max(0, Math.min(1000, Math.round(Number($("gSeed").value) || 0))); apply(); });
+$("gWear").addEventListener("change", () => {
+  if (!state.gloves) return;
+  const range = index.paints[state.gloves.paint]?.wear ?? [0, 1];
+  state.gloves.wear = Math.min(range[1], Math.max(range[0], Number($("gWear").value) || 0));
+  apply();
+});
+// a click anywhere else closes the panel
+document.addEventListener("pointerdown", e => {
+  if (!$("glovesPanel").hidden && !e.target.closest("#glovesPanel, #glovesBar")) closeGloves();
+});
 $("search").addEventListener("focus", () => { if ($("menu").hidden) openMenu(); });
 const isLink = t => /csgo_econ_action_preview|^[\s]*steam:\/\//i.test(t);
 $("search").addEventListener("input", () => {
@@ -494,6 +643,7 @@ $("fpBtn").addEventListener("click", () => setView("fp"));
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
   if (!$("menu").hidden) { if (e.key === "Escape") closeMenu(); return; }
+  if (!$("glovesPanel").hidden && e.key === "Escape") return closeGloves();
   if (e.key === "f" || e.key === "F") { e.preventDefault(); setView("fp"); }
   else if (e.key === " " && view() === "fp") {
     e.preventDefault();
@@ -503,15 +653,45 @@ document.addEventListener("keydown", e => {
 });
 
 // -- the form ----------------------------------------------------------------------------------------
-$("paint").addEventListener("change", () => { state.paint = $("paint").value || null; leaveLink(); apply(); });
 $("bg").addEventListener("change", apply);
 $("agent").addEventListener("change", () => { state.agent = $("agent").value; apply(); });
-$("clip").addEventListener("change", () => { state.clip = $("clip").value; apply(); $("clip").blur(); });
+$("clips").addEventListener("click", e => {
+  const b = e.target.closest("[data-clip]");
+  if (!b) return;
+  // the one playing: from its start; another, or from another view: shown in first person
+  if (view() === "fp" && b.dataset.clip === (state.clip ?? clipList[0]?.name)) return viewer.playInspect();
+  if (view() !== "fp") state.lastView = view();
+  state.clip = b.dataset.clip;
+  state.view = "fp";
+  apply();
+});
 $("seed").addEventListener("change", () => {
   state.seed = Math.max(0, Math.min(Number($("seed").max), Math.round(Number($("seed").value) || 0)));
   apply();
 });
-$("wearRange").addEventListener("input", () => { state.wear = Number($("wearRange").value); $("wear").value = state.wear; viewer.setAttribute("wear", state.wear); });
+// dragged: painted as it moves (drafts, then the last one in full)
+$("seedRange").addEventListener("input", () => { state.seed = Number($("seedRange").value); $("seed").value = state.seed; viewer.setAttribute("seed", state.seed); });
+$("seedRange").addEventListener("change", apply);
+// small screens: the bars unfold from a button (the choice is kept for the next visit)
+function unfold(open) {
+  $("bars").classList.toggle("open", open);
+  $("barsToggle").setAttribute("aria-expanded", open);
+  if (!open) closeGloves();
+  try { localStorage.setItem("bars", open ? "open" : ""); } catch { /* no storage */ }
+}
+$("barsToggle").addEventListener("click", () => unfold(!$("bars").classList.contains("open")));
+try { if (localStorage.getItem("bars") === "open") unfold(true); } catch { /* no storage */ }
+// Reset: the item as it was chosen (pattern, float), the first inspect animation, the default agent
+// and its own gloves, seen as at first
+$("reset").addEventListener("click", () => {
+  Object.assign(state, { ...initial, clip: null, gloves: null, agent: defaultAgent });
+  $("agent").value = defaultAgent ?? "";
+  closeGloves();
+  apply();
+  viewer.resetView();
+  if (view() === "fp") viewer.playInspect();
+});
+$("wearRange").addEventListener("input", () => { state.wear = Number($("wearRange").value); $("wear").value = state.wear; $("wearField").title = tierOf(state.wear); viewer.setAttribute("wear", state.wear); });
 $("wearRange").addEventListener("change", apply);
 $("wear").addEventListener("change", () => { state.wear = Number($("wear").value) || 0; apply(); });
 function showLink(link) {
@@ -527,13 +707,17 @@ function showLink(link) {
   }
 }
 
-/** The weapon's inspect animations in the Animation box (knives often have several). */
+/** The weapon's inspect animations, one button each (knives often have several). */
+function showClips() {
+  const fp = view() === "fp", current = state.clip ?? clipList[0]?.name;
+  $("clips").innerHTML = `<span>Inspect</span>` + clipList.map((c, i) =>
+    `<button type="button" data-clip="${esc(c.name)}" title="${esc(c.label)}" aria-pressed="${fp && c.name === current}">${i + 1}</button>`).join("");
+  $("clips").hidden = !inspectable() || !clipList.length;
+}
 async function fillClips() {
-  const clips = await viewer.inspectClips(state.weapon);
-  $("clip").innerHTML = clips.map(c => `<option value="${c.name}">${esc(c.label)}</option>`).join("");
-  if (!clips.some(c => c.name === state.clip)) state.clip = null;
-  $("clip").value = state.clip ?? clips[0]?.name ?? "";
-  $("clipLabel").hidden = view() !== "fp" || clips.length < 2;
+  clipList = await viewer.inspectClips(state.weapon);
+  if (!clipList.some(c => c.name === state.clip)) state.clip = null;
+  showClips();
 }
 
 // Once an item is shown, its first-person view is fetched while the page is idle (the hands, the
@@ -566,7 +750,7 @@ viewer.addEventListener("skin-error", e => {
 viewer.addEventListener("inspect-end", () => tell("inspect-end", {}));
 
 // -- control from a parent page (iframe): window.postMessage -------------------------------------------
-// In:  { type: "skin-engine:set", ...any of weapon, paint, seed, wear, inspect, view, agent, clip, gloves, background, ui }
+// In:  { type: "skin-engine:set", ...any of weapon, paint, seed, wear, inspect, view, agent, clip, gloves, background, ui, fill }
 //      { type: "skin-engine:play" } (the inspect from its start), { type: "skin-engine:pause", paused? }, { type: "skin-engine:get" }
 // Out: { type: "skin-engine:ready" | "state" | "load" | "error" | "inspect-end", ... } (to the parent page)
 function publicState() {
@@ -606,6 +790,7 @@ window.addEventListener("message", e => {
     if ("gloves" in m) state.gloves = parseGloves(m.gloves);
     if ("clip" in m) state.clip = m.clip || null;
     if (["item", "equipped", "fp"].includes(m.view)) { if (m.view === "fp" && view() !== "fp") state.lastView = view(); state.view = m.view; }
+    if (Number(m.fill) > 0) viewer.setAttribute("fill", String(m.fill));
     if (typeof m.background === "string") setBackground(m.background);
     if (m.ui === "none" || m.ui === "full") document.body.classList.toggle("ui-none", m.ui === "none");
     closeMenu();
@@ -626,6 +811,7 @@ if (url.get("inspect")) {
   state.wear = Number(url.get("wear") ?? 0.15) || 0;
 }
 if (["item", "equipped", "fp"].includes(url.get("view"))) state.view = url.get("view");
+if (Number(url.get("fill")) > 0) viewer.setAttribute("fill", url.get("fill"));  // ?fill=1.6: frame the item closer
 if (byKey.get(url.get("agent"))?.kind === "agent") { state.agent = url.get("agent"); $("agent").value = state.agent; }
 state.clip = url.get("clip") || null;
 state.gloves = parseGloves(url.get("gloves"));
@@ -642,6 +828,7 @@ if (url.get("stats")) {  // ?stats=1: frame rate, resolution and GPU, to check a
   }, 500);
 }
 apply();
+initial = { seed: state.seed, wear: state.wear };
 tell("ready", { ...publicState(), version: 1 });
 </script>
 </body>

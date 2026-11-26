@@ -27,7 +27,9 @@ Three ways to use the engine. All of them need an asset folder built by the pipe
 | `background` | a game scene (`italy`, `dust2`, `mirage`, `inferno`, `anubis`, `ancient`, `ancient_night`, `nuke`, `overpass`, `vertigo`, `train`, `cache`, `office`, `baggage`, `warehouse`: CS2's menu backgrounds, which also light the item), or `studio`, `night`, `dusk`, `forest`, `light`, a `#hex` color, or `transparent` (default: the page shows through); can change at any time |
 | `quality` | `auto` (default), `high` (2048) or `low` (1024; default on phones). Agents and first-person arms are always full resolution |
 | `agent` | `item_<defindex>` of an agent: the "equipped" view (the agent holding the item) |
-| `anim` | the first-person inspect: `1` (the weapon's first clip) or a clip name (`inspectClips()`); played once when shown, then held at its last frame |
+| `anim` | the first-person inspect: `1` (the weapon's first clip) or a clip name (`inspectClips()`); played once when shown, then held at its last frame (a knife goes on with the game's idle loop) |
+| `fill` | frames the item closer: `1` (default) leaves a wide margin, `1.5` nearly fills the viewer |
+| `wheel` | `click`: the mouse wheel zooms only after the viewer has been clicked (until a click elsewhere), so a page scrolling past it is not caught; default: always |
 | `gloves` | gloves worn instead of the agent's own (equipped view and first person, not on a gloves item): `sporty_gloves,<paint>,<seed>,<wear>`, JSON `{ "weapon", "paint", "seed", "wear" }`, or an inspect link of gloves |
 
 Changing `seed` or `wear` re-paints without loading anything. A sticker on its own (`weapon="@card"`, `stickers='[{"slot":0,"stickerId":70,"wear":0.7}]'`) is the same: a new `wear` (scrape, 0–1) of the same sticker re-paints it. Attributes set together
@@ -158,13 +160,14 @@ revalidated (304) instead of downloaded again.
 `/preview/` can be embedded (`<iframe src="https://…/preview/?…">`) and driven by its URL and by
 `postMessage`. URL parameters: `weapon`, `paint`, `seed`, `wear` or `inspect` (a link), `view`
 (`item`, `equipped`, `fp`), `agent`, `clip`, `gloves` (as for `/v1/shot`), `bg` (a background
-of the web component) and `ui=none` (the 3D view alone: no search bar, form or icons).
+of the web component), `ui=none` (the 3D view alone: no search bar, form or icons) and `fill`
+(the web component's `fill`: > 1 frames the item closer when it first appears, e.g. `fill=1.6`).
 
 Messages to the iframe (`iframe.contentWindow.postMessage(message, "*")`):
 
 | Message | |
 |---|---|
-| `{ type: "skin-engine:set", ... }` | any of `weapon`, `paint`, `seed`, `wear`, `inspect`, `view`, `agent`, `clip`, `gloves` (as in the URL, an object, or `null` for the agent's own), `background`, `ui` (`none` or `full`) |
+| `{ type: "skin-engine:set", ... }` | any of `weapon`, `paint`, `seed`, `wear`, `inspect`, `view`, `agent`, `clip`, `gloves` (as in the URL, an object, or `null` for the agent's own), `background`, `ui` (`none` or `full`), `fill` |
 | `{ type: "skin-engine:play" }` | plays the first-person inspect from its start (switches to it if needed) |
 | `{ type: "skin-engine:pause", paused }` | pauses (`true`), resumes (`false`) or toggles (omitted) |
 | `{ type: "skin-engine:get" }` | answered by a `skin-engine:state` message |

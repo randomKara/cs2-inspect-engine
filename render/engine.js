@@ -499,16 +499,23 @@ function inverseBind(skeleton) {
 }
 
 const MAX_ZOOM = 12;
-const VIEWMODEL_OFFSET = [1, 1, -1];
+const VIEWMODEL = { fov: 60, offset: [1, 1, -1] };
+// a knife is held low: with the defaults little more than the hands shows. The
+// game's settings (viewmodel_fov 54 to 68, offsets -2 to 2) allow raising it: up as far as they
+// go and slightly closer, the forearms then come into view from the bottom corners.
+const VIEWMODEL_KNIFE = { fov: 56, offset: [1, 1, 2] };
+const BARE_ARMS = /\/shared\/arms\/bare_arms\//;  // forearm skin: an agent's own, or the plain one gloves come with
 const SHARED_ARMS = /^characters\/models\/shared\/arms\//;  // an agent's default gloves and bare arms
 // the gloves' inspect: the game shows it through the "cam_gloves" camera of its inspect scenes
 // (maps/warehouse_vanity: vertical FOV 40 at an aspect of 1.064, i.e. 24.5 degrees vertical on a
-// 16:9 screen, looking along [0.0622, 0.1487, 0.9869]); its place relative to the arms was fitted on
-// the game's frames (2026-11-08, Driver and Sport Gloves inspected in CS2, fingertips within ~8 px
-// at 1280x720). The game crops the right glove; here the same eye turns slightly right and widens
-// (37.5 degrees, at least that wide horizontally as at 16:9) so that both gloves stay in view for
-// the whole clip. Viewmodel frame (glTF axes), inches.
-const GLOVES_CAMERA = { fov: 37.5, aspect: 16 / 9, position: [2.82, -3.23, -6.93], look: [-0.2219, 0.0706, 0.9725], up: [0.1677, 0.9732, -0.1572] };
+// 16:9 screen); its place relative to the arms was fitted on the game's frames (2026-11-08, Driver
+// and Sport Gloves inspected in CS2: eye [2.82, -3.23, -6.93], looking along [0.0622, 0.1487, 0.9869],
+// rolled by 10 degrees). The game's view is off to one side, tilted, and crops the right glove;
+// here the eye is at the same height and distance but nearer the middle of the two arms, level
+// (no roll), wider (37.5 degrees, at least that wide horizontally as at 16:9) and turned so that
+// the gloves stay centred, both in view, for the whole clip (measured over the clip: their
+// middle within 3% of the picture's). Viewmodel frame (glTF axes), inches.
+const GLOVES_CAMERA = { fov: 37.5, aspect: 16 / 9, position: [1.2, -3.23, -6.93], look: [-0.0760, 0.0706, 0.9946], up: [0.0054, 0.9975, -0.0704] };
 
 export class SkinEngine {
   /**
@@ -585,7 +592,8 @@ export class SkinEngine {
   }
 
   async fetchOk(path) {
-    const res = await fetch(this.url(path));
+    // ahead of a page's own images (thumbnails of a menu, say) where the browser takes the hint
+    const res = await fetch(this.url(path), { priority: "high" });
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
     return res;
   }
@@ -744,7 +752,7 @@ export class SkinEngine {
       const chosen = this.variantOf(weaponData, paintData, variant, agent || inspect);
       const model = weaponData.models[chosen] ?? weaponData.models.hd ?? Object.values(weaponData.models)[0];
       if (model.mesh) this.mesh(model.mesh).catch(() => {});
-      for (const part of model.parts) this.warmPart(part, { paintData, seed, wear }, "tiny").catch(() => {});
+      for (const part of model.parts) this.warmPart(part, { paintData, seed, wear, stickers: !!stickers?.length }, "tiny").catch(() => {});
       this.warm({ weapon, weaponData, variant: chosen, agent, pose, inspect, gloves, stickers, patches, keychains }, "tiny");
     } catch { /* an item that cannot be read: load() will say so */ }
   }
@@ -769,9 +777,11 @@ export class SkinEngine {
    * without waiting for them: prepare() then finds them under way instead of asking for them one
    * step after another (each step costs a round trip to the server).
    */
-  async warmPart(info, { paintData = null, seed = 0, wear = 0 } = {}, quality = false) {
+  async warmPart(info, { paintData = null, seed = 0, wear = 0, stickers = false } = {}, quality = false) {
     const quiet = promise => promise.catch(() => {});
     const target = info.target ?? {};
+    // an item with stickers: the part's sticker masks (prepareStickers), not left for after the mesh
+    if (stickers && target.F_STICKERS) for (const name of ["g_tStickerWepInputs", "g_tStickerScratches"]) quiet(this.texture(target[name], false));
     if (info.role !== "paint" || !paintData || !paintApplies(paintData.recipe, info.attributes)) {
       for (const [name, srgb] of [["g_tColor", true], ["g_tMetalness", false], ["g_tNormal", false], ["g_tAmbientOcclusion", false],
         ["g_tTintMask", false], ["g_tGlitterNormal", false], ["g_tSelfIllumMask", false], ["g_tDetail", true]]) quiet(this.texture(target[name], srgb, quality));
@@ -872,7 +882,7 @@ export class SkinEngine {
     // Everything known from here is asked for at once: the mesh, the textures and composite
     // programs of each part, the hands and the clip. The steps below wait for them in turn.
     if (weaponData.kind !== "agent" || agent) {
-      for (const part of model.parts) this.warmPart(part, { paintData, seed, wear }).catch(() => {});
+      for (const part of model.parts) this.warmPart(part, { paintData, seed, wear, stickers: !!stickers?.length }).catch(() => {});
       this.warm({ weapon, weaponData, variant: chosen, agent, pose, inspect, gloves, stickers, patches, keychains });
     }
     const primitives = model.primitives ?? await this.mesh(model.mesh);
@@ -912,6 +922,7 @@ export class SkinEngine {
     const [painted] = await Promise.all([this.prepare(item), this.prepareStickers(item), this.renderer.ready()]);
     if (this.loading !== item || !painted) return this.item;  // a newer load took over
     this.loading = null;
+    if (anim && this.item?.anim !== anim) this.inspectTime = 0;  // a new clip: shown from its start, not where the last one was
     this.item = item;
     if (first) this.frame();
     this.render();
@@ -1138,7 +1149,12 @@ export class SkinEngine {
         // the game's body group "firstperson_hide_default_gloves": the agent's arms and hands go, its
         // sleeves stay (the gloves bring their own forearm)
         .filter(p => !(gloves && SHARED_ARMS.test(p.info.material)));
-      if (worn) arms.push(...worn.parts.map(p => ({ ...p, arms: true })));
+      // the forearm that gloves bring is the agent's skin, as in the game (its tattoos, its tone):
+      // drawn with the material of the agent's own bare arms where it has some
+      const bare = fp.parts.find(p => BARE_ARMS.test(p.material));
+      const skinned = info => (bare && BARE_ARMS.test(info.material) ? { ...info, material: bare.material, target: bare.target } : info);
+      if (worn) arms.push(...worn.parts.map(p => ({ ...p, info: skinned(p.info), arms: true })));
+      if (weaponData.kind === "gloves") for (const p of weaponParts) p.info = skinned(p.info);
     }
     for (const p of weaponParts) {
       p.held = true;
@@ -1165,21 +1181,51 @@ export class SkinEngine {
         : fp ? worn : null,
       bonesTexture: arms[0]?.bones ?? null, frame: -1 };
     this.poseInspect(anim, 0);
+    // what the hands do once the inspect is over: the game's idle loop of the weapon (knives move;
+    // a gun's is a single pose, i.e. nothing to play). Fetched aside: the inspect does not wait for it.
+    const idle = index?.idles?.[weapon];
+    if (idle && index.clips[idle]) {
+      this.fetchJson(index.clips[idle]).then(async h => {
+        if (!(h.frames > 1 && h.bones.length === header.bones.length && h.bones.every((b, i) => b === header.bones[i]))) return;
+        const clip = await this.clipData(h.data);
+        // a loop that does not end where it starts (the gloves' "pedestal_gloves_loop": the left
+        // hand's fingers end otherwise) is eased in again at every turn, not only the first
+        const per = h.bones.length * 7, last = (h.frames - 1) * per;
+        let open = false;
+        for (let i = 0; i < per && !open; i += 7) {
+          let same = 0, flipped = 0;  // a rotation and its negated quaternion are the same
+          for (let k = 3; k < 7; k++) { same = Math.max(same, Math.abs(clip[i + k] - clip[last + i + k])); flipped = Math.max(flipped, Math.abs(clip[i + k] + clip[last + i + k])); }
+          open = Math.min(same, flipped) > 0.05;
+        }
+        anim.idle = { header: h, data: clip, open };
+      }).catch(() => {});
+    }
     return anim;
   }
 
-  /** Puts an inspect animation at a frame: the arms' bones and the weapon's place. */
-  poseInspect(anim, frame) {
-    if (anim.frame === frame) return;
-    anim.frame = frame;
+  /**
+   * Puts an inspect animation at a frame: the arms' bones and the weapon's place.
+   * rest: { frame, weight } mixes in the idle loop at its own frame (the inspect is over).
+   */
+  poseInspect(anim, frame, rest = null) {
+    const key = rest ? `${frame}|${rest.frame}|${rest.weight}` : frame;
+    if (anim.frame === key) return;
+    anim.frame = key;
     const { header, data } = anim;
     const n = header.bones.length;
     const world = new Array(n);
     const f0 = Math.floor(frame), f1 = Math.min(header.frames - 1, f0 + 1), k = frame - f0;
+    const sample = (clip, a0, a1, t, i) => {
+      const a = clip.subarray((a0 * n + i) * 7, (a0 * n + i) * 7 + 7);
+      return t > 0 && a1 !== a0 ? blendTrs(a, clip.subarray((a1 * n + i) * 7, (a1 * n + i) * 7 + 7), t) : a;
+    };
+    const idle = rest ? anim.idle : null;
+    const r0 = idle ? Math.floor(rest.frame) : 0, r1 = idle ? (r0 + 1) % idle.header.frames : 0, rk = idle ? rest.frame - r0 : 0;
     const of = i => {
       if (!world[i]) {
-        const a = data.subarray((f0 * n + i) * 7, (f0 * n + i) * 7 + 7);
-        const local = trsColumns(k > 0 && f1 !== f0 ? blendTrs(a, data.subarray((f1 * n + i) * 7, (f1 * n + i) * 7 + 7), k) : a);
+        let trs = sample(data, f0, f1, k, i);
+        if (idle) trs = blendTrs(trs, sample(idle.data, r0, r1, rk, i), rest.weight);
+        const local = trsColumns(trs);
         const p = header.parents[i];
         world[i] = p >= 0 ? mulColumns(of(p), local) : local;
       }
@@ -1361,13 +1407,20 @@ export class SkinEngine {
 
   /** Changes seed and/or wear of the loaded item (fast path). */
   /**
-   * Changes seed, wear or StatTrak counter of the loaded item: a repaint, nothing to download.
+   * Changes seed, wear or StatTrak counter of the loaded item (and the pattern and float of the
+   * gloves worn, `gloves: { seed, wear }`): a repaint, nothing to download.
    * draft: paints at a lower resolution (a quarter of the GPU work), for changes made while
    * dragging a slider; the last change is then repainted without it.
    */
-  async setItem({ seed, wear, stattrak, stickers } = {}, { draft = false } = {}) {
+  async setItem({ seed, wear, stattrak, stickers, gloves } = {}, { draft = false } = {}) {
     if (!this.item) return;
     this.draft = draft;
+    // the gloves worn: their own pattern and float (the same pair: a repaint too)
+    const worn = this.item.worn && gloves ? this.item.parts.find(p => p.worn)?.paint : null;
+    if (worn) {
+      worn.seed = this.item.worn.seed = Number(gloves.seed) || 0;
+      worn.wear = this.item.worn.wear = Number(gloves.wear) || 0;
+    }
     if (seed !== undefined) this.item.seed = seed;
     if (wear !== undefined) this.item.wear = wear;
     this.item.stattrak = statTrakValue(stattrak);
@@ -1593,7 +1646,8 @@ export class SkinEngine {
     this.orbit.crop = { x: 0, y: 0, zoom: 1 };
     this.orbit.yaw = this.statTrakFacesAway() ? Math.PI : 0;
     this.orbit.pitch = 0.08;
-    this.orbit.margin = this.item.agent ? 1.25 : 1.8;  // a standing agent fills the view's height
+    // a standing agent fills the view's height; `fill` (> 1) frames any item closer
+    this.orbit.margin = Math.max(1.05, (this.item.agent ? 1.25 : 1.8) / (this.fill ?? 1));
     this.framed = { yaw: this.orbit.yaw, pitch: this.orbit.pitch };  // a panorama scene turns from here
     this.fit();
   }
@@ -1708,11 +1762,12 @@ export class SkinEngine {
       // the game's defaults (viewmodel_fov 60, viewmodel_offset_x/y/z 1, 1, -1, read in the game
       // 2026-11-08): the FOV is horizontal at 4:3; the offsets move the viewmodel right, forward
       // and down by inches, i.e. the eye the other way (glTF: x left, y up, z forward)
-      const gloves = this.item.anim.gloves ? GLOVES_CAMERA : null;
+      const gloves = this.item.anim.gloves ? this.glovesCamera ?? GLOVES_CAMERA : null;
+      const vm = this.viewmodel ?? (rigKind(this.item) === "knife" ? VIEWMODEL_KNIFE : VIEWMODEL);
       // the gloves keep their width on screens narrower than 16:9
       const fov = gloves ? 2 * Math.atan(Math.tan((gloves.fov * Math.PI) / 360) * Math.max(1, gloves.aspect / aspect))
-        : 2 * Math.atan(Math.tan((60 * Math.PI) / 360) * 0.75);
-      const position = gloves ? gloves.position.map(v => v * INCH) : [VIEWMODEL_OFFSET[0] * INCH, -VIEWMODEL_OFFSET[2] * INCH, -VIEWMODEL_OFFSET[1] * INCH];
+        : 2 * Math.atan(Math.tan((vm.fov * Math.PI) / 360) * 0.75);
+      const position = gloves ? gloves.position.map(v => v * INCH) : [vm.offset[0] * INCH, -vm.offset[2] * INCH, -vm.offset[1] * INCH];
       const look = gloves ? gloves.look : [0, 0, 1];
       const up = gloves?.up ?? [0, 1, 0], forward = vec3.scale(look, -1), right = vec3.normalize(vec3.cross(up, forward));
       const tanUp = Math.tan(fov / 2);
@@ -1758,6 +1813,11 @@ export class SkinEngine {
     }).sort((a, b) => (b.plain - a.plain) || a.name.localeCompare(b.name));
   }
 
+  /** Whether the hands keep moving once the inspect is over (the weapon has an idle loop). */
+  inspectIdles() {
+    return Boolean(this.item?.anim?.idle);
+  }
+
   /** Whether the item moves by itself (a liquid): the page then calls tick() and render() each frame. */
   animated() {
     return Boolean(this.item?.anim || this.item?.parts.some(p => p.liquidValues));
@@ -1775,7 +1835,12 @@ export class SkinEngine {
       const h = anim.header;
       // between two of the clip's frames (30 per second): the motion stays smooth at any frame rate
       const frame = this.inspectFrame ?? (this.inspectTime ?? 0) * h.fps;
-      this.poseInspect(anim, Math.max(0, Math.min(h.frames - 1, frame)));
+      // past its end: the idle loop, eased in from the inspect's last pose
+      const over = this.inspectFrame == null && anim.idle ? (this.inspectTime ?? 0) - (h.frames - 1) / h.fps : 0;
+      const ih = anim.idle?.header, turn = over > 0 ? over % ((ih.frames - 1) / ih.fps) : 0;
+      const ease = Math.min(1, (anim.idle?.open ? turn : over) / 0.35);
+      this.poseInspect(anim, Math.max(0, Math.min(h.frames - 1, frame)),
+        over > 0 ? { frame: turn * ih.fps, weight: ease * ease * (3 - 2 * ease) } : null);
     }
     // parts still being painted (a newer prepare() took over) are not drawn yet; the StatTrak
     // module only on StatTrak items, its display showing the counter

@@ -148,7 +148,7 @@ highlights with deep metallic colors, which the sharp rig keeps.
 | sRGB reads, sampler states | from the shader declarations; pattern rule by style |
 | Normal decoding | checked against ValveResourceFormat |
 | Weapon render (lighting, pearlescence) | approximation, calibrated against CS2 inspect captures |
-| Gloves (composite, pose, cloth) | the game's glove composite shader; pose and cloth lobe approximate (no inspect animation) |
+| Gloves (composite, pose, cloth) | the game's glove composite shader; pose and cloth lobe approximate (no inspect animation); the item view shows the model's `tools_preview_pose` (hands open, thumbs apart), each glove turned 20 degrees, palms towards each other (`stand_gloves` in the pipeline) |
 | Stickers | the game's sticker shading; placement checked on 14 market links and 40 test links in CS2 |
 | Charms on weapons | placement checked in CS2; the chain's swing is not simulated |
 | Cases, coins, pins, music kits | csgo_vertexlitgeneric / csgo_complex read as their textures say; studio lighting |
@@ -242,16 +242,26 @@ drawn with back faces culled as in the game (the camera sits inside their tubes)
 "weapon" bone follows "wpn", and its own bones the clip moves (a bolt, a magazine, a butterfly
 knife's handles and blade) are skinned from the clip. The camera is the game's default viewmodel
 camera: `viewmodel_fov` 60 (horizontal at 4:3) and `viewmodel_offset_x/y/z` 1, 1, -1 inches
-(right, forward, up), read in the game's console. Knives
+(right, forward, up), read in the game's console. A knife is held low and shows little more
+than the hands with those: it is raised as far as the game's own settings allow and brought
+slightly closer (`viewmodel_fov` 56, offsets 1, 1, 2), so that the forearms show. Once the inspect
+is over the hands go on with the weapon's idle loop (`inspects/index.json` "idles": knives move,
+a gun's idle is a single pose). The forearm that gloves bring is drawn with the material of the
+agent's own bare arms (its skin tone and tattoos), as in the game. Knives
 use a "held" variant (as modelled, not posed for the inspect view). Gloves play the game's
-glove inspect (`pedestal_gloves_anim`), worn on the arms in place of the agent's own. Gloves,
+glove inspect (`pedestal_gloves_anim`), worn on the arms in place of the agent's own. It then
+goes on with the game's `pedestal_gloves_loop` (the same motion; it does not end where it starts,
+so each turn is eased in over 0.35 s from the last pose instead of jumping). Gloves,
 inspected or worn (`gloves`), bring their own forearm (the viewmodel mesh's `bare_arms` part) and
 the agent keeps its sleeves only, as the game's body groups `firstperson_hide_default_gloves` /
 `thirdperson_hide_default_gloves` do (drawing the agent's bare hands under them showed skin and
 nails through the fingers). The gloves' inspect is seen through the game's `cam_gloves`
 (maps/warehouse_vanity: vertical FOV 40 at an aspect of 1.064, i.e. 24.5° vertical at 16:9),
 placed by fitting its position on frames of the game (Driver Gloves and Sport Gloves inspected in
-CS2 through an inspect link, 2026-11-08: fingertips within ~8 px at 1280×720). Weapons
+CS2 through an inspect link, 2026-11-08: fingertips within ~8 px at 1280×720). The game's
+view is off to one side and rolled by 10°: the engine keeps its height and distance but moves the
+eye towards the middle of the two arms, level and turned so that the gloves stay centred (their
+middle within 3% of the picture's over the clip). Weapons
 without a clip of their own take their class's (M4A1-S: the M4A4's, USP-S: the P2000's).
 Verified 2026-11-08 against the game (de_dust2 with bots, the AK-47 and P2000 inspects filmed on
 the rig): an overlay of the game's frame and ours at the same time of the clip matches to a few
