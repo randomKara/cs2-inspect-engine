@@ -169,7 +169,7 @@ def attach(primitives, bone_world, offset, rotation):
 
 def pose(path, primitives, animation):
     """Bakes a pose into the primitives of a skinned .glb (exported with its animations): the
-    first frame of `animation` (e.g. the gloves' "icon_pose", the pose of their inventory icon)
+    first frame of `animation` (e.g. the gloves' "tools_preview_pose": hands open, thumbs apart)
     is applied to positions, normals and tangents by linear blend skinning.
     primitives: model_primitives(path), in the same order.
     Returns the posed bones: name -> 4x4 world matrix.
@@ -302,7 +302,7 @@ def split_by_side(primitive, x=0.0):
     return pieces
 
 
-def stand_gloves(gloves, bones, gap=0.025, thumb=20.0):
+def stand_gloves(gloves, bones, gap=0.03, thumb=20.0):
     """Shows a pair of gloves as product shots do: each upright (wrist to middle finger along +y),
     its back facing the camera (+z), thumbs towards the centre and turned `thumb` degrees towards
     the camera, the left glove on the left.

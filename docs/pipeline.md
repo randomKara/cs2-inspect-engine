@@ -8,6 +8,10 @@ update; unchanged files are not extracted twice (the scratch folder is kept).
 - Docker (`DOCKER="sudo docker"` if your user is not in the docker group).
 - A CS2 install: the folder that contains `game/csgo/pak01_dir.vpk`. SteamCMD works:
   `steamcmd +force_install_dir ~/cs2 +login <user> +app_update 730 +quit`.
+  Updating an anonymous install can fail with `state is 0x6` (`content_log.txt`: `Access Denied` on the
+  old depot manifests). Remove the depots listed under `InstalledDepots` in
+  `steamapps/appmanifest_730.acf` (except 731) and run `app_update 730 validate`: the files on disk are
+  checked and only changed chunks are downloaded.
 - Source2Viewer-CLI from [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat/releases)
   (Linux build), unpacked in a folder.
 
@@ -26,6 +30,9 @@ export CS2_DIR=~/cs2 VRF_DIR=~/vrf            # WORK_DIR=./work OUT_DIR=./assets
 ```
 
 `index.json` is merged with the existing one, so partial builds add to the catalog.
+
+New stickers after a game update: `./pipeline/build.sh assets --only-stickers --stickers <kit ids>`.
+`items_game.txt` and the English strings are extracted again when `pak01_dir.vpk` is newer than the copy in the work folder.
 
 ## Steps
 

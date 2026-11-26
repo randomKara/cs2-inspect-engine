@@ -1,7 +1,7 @@
 """First-person inspect animations: the game's "lookat" clips of the viewmodel (the arms holding
 the weapon), as played when a player inspects a weapon.
 
-    inspects/index.json        {"clips": {clip: file}, "weapons": {weapon name: [clips]}, "arms": item}
+    inspects/index.json        {"clips": {clip: file}, "weapons": {weapon name: [clips]}, "idles": {weapon name: clip}, "arms": item}
     inspects/<clip>.json       {"name", "fps", "frames", "bones": [names], "parents": [index or -1],
                                 "data": file of frames x bones x 7 float32 (local translation, quaternion; glTF)}
     inspects/<clip>.bin
@@ -9,6 +9,9 @@ the weapon), as played when a player inspects a weapon.
 Clips are animation/anims/viewmodel/<class>/<folder>/lookat0N_<key>.vnmclip, exported by
 Source2Viewer-CLI with the viewmodel skeleton. The weapon follows the skeleton's "wpn" bone (its
 own "weapon" bone placed on it), the arms are skinned to the same bones.
+
+"idles" are the loops the game plays while a weapon is simply held (idle_<key>, or idle1_<key> for
+knives), in the same format: what the hands do once an inspect is over.
 """
 
 import json
@@ -21,6 +24,9 @@ from . import meshes, vrf
 
 CLIP_ROOT = "animation/anims/viewmodel/"
 _LOOKAT = re.compile(r"/lookat0\d_[a-z0-9_]+\.vnmclip_c$|/arms/inspects/pedestal_gloves_anim\.vnmclip_c$")
+# held, at rest: idle_<key> / idle1_<key> (not the states of some weapons: slide back, emptied...)
+# (gloves: the loop the game goes on with once their inspect has been played)
+_IDLE = re.compile(r"/idle1?_(?!slide_back|from_activity|left)[a-z0-9_]+\.vnmclip_c$|/arms/inspects/pedestal_gloves_loop\.vnmclip_c$")
 
 # weapon name (without weapon_) -> viewmodel folder, where the names differ
 FOLDERS = {
@@ -37,7 +43,7 @@ FOLDERS = {
 
 
 def clip_paths(vpk):
-    return [p for p in vrf.list_files(vpk, CLIP_ROOT, ["vnmclip_c"]) if _LOOKAT.search(p)]
+    return [p for p in vrf.list_files(vpk, CLIP_ROOT, ["vnmclip_c"]) if _LOOKAT.search(p) or _IDLE.search(p)]
 
 
 def folder_of(weapon_name, folders, kind="weapon"):
@@ -103,8 +109,8 @@ def build(vpk, work_dir, out_dir, weapon_names, log=print, kinds=None):
         vrf.export_glb(vpk, todo[i:i + 20], clip_dir)
     folder = os.path.join(out_dir, "inspects")
     os.makedirs(folder, exist_ok=True)
-    clips, by_folder = {}, {}
-    for p in paths:
+    clips, by_folder, idle_of = {}, {}, {}
+    for p in sorted(paths):
         glb = os.path.join(clip_dir, p[:-len(".vnmclip_c")] + ".glb")
         if not os.path.exists(glb):
             continue
@@ -119,15 +125,20 @@ def build(vpk, work_dir, out_dir, weapon_names, log=print, kinds=None):
             json.dump({"name": name, "fps": clip["fps"], "frames": clip["frames"], "bones": clip["bones"],
                        "parents": clip["parents"], "data": f"inspects/{name}.bin"}, f, separators=(",", ":"))
         clips[name] = f"inspects/{name}.json"
-        by_folder.setdefault(p.split("/")[-2], []).append(name)
+        if _IDLE.search(p):
+            idle_of.setdefault(p.split("/")[-2], name)  # sorted paths: idle1 before idle2
+        else:
+            by_folder.setdefault(p.split("/")[-2], []).append(name)
     folders = sorted(by_folder)
-    weapons = {}
+    weapons, idles = {}, {}
     for w in weapon_names:
         f = folder_of(w, folders, (kinds or {}).get(w, "weapon"))
         if f:
             weapons[w] = sorted(by_folder[f])
+            if f in idle_of:
+                idles[w] = idle_of[f]
     with open(os.path.join(folder, "index.json"), "w") as f:
-        json.dump({"clips": clips, "weapons": weapons, "arms": "viewmodel_arms"}, f, separators=(",", ":"))
-    log(f"{len(clips)} inspect clips, {len(weapons)} weapons")
+        json.dump({"clips": clips, "weapons": weapons, "idles": idles, "arms": "viewmodel_arms"}, f, separators=(",", ":"))
+    log(f"{len(clips)} inspect and idle clips, {len(weapons)} weapons, {len(idles)} with an idle")
     return weapons
 

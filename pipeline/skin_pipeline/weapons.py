@@ -202,8 +202,9 @@ def build_variants(vpk, weapon, glb_path, materials, skeleton_glb=None, module_g
                     held_gloves.append(({**p, **{k: p[k].copy() for k in VERTEX_ARRAYS}, "joints": sp[0], "weights": sp[1],
                                          "held": True}, call))
             skin = {"bones": names, "inverseBind": inverse_bind} if held_gloves else None
-        # the pose of the gloves' inventory icon: hands open
-        bones = meshes.pose(glb_path, prims, "icon_pose")
+        # hands open, thumbs apart: the model's "tools_preview_pose" (its "icon_pose" keeps the thumbs
+        # up against the index fingers; chosen by the user against product shots, 2026-11-11)
+        bones = meshes.pose(glb_path, prims, "tools_preview_pose")
     for prim, (_, _, mesh_index) in zip(prims, calls):
         prim["bone_names"] = skeletons[mesh_index] if mesh_index < len(skeletons) else []
     if weapon.kind == "weapon" and skeleton_glb and os.path.exists(skeleton_glb):

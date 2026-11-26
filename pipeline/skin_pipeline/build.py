@@ -43,7 +43,9 @@ class Build:
 
     def extract_text(self):
         """items_game, English strings and every paint composite material (small text files)."""
-        if not os.path.exists(os.path.join(self.raw, "scripts/items/items_game.txt")):
+        items_game = os.path.join(self.raw, "scripts/items/items_game.txt")
+        # re-extracted after a game update (new stickers, paints): the VPK index is newer than the copy
+        if not os.path.exists(items_game) or os.path.getmtime(self.vpk) > os.path.getmtime(items_game):
             self.log("extracting items_game.txt and English strings")
             vrf.extract(self.vpk, self.raw, ["scripts/items/items_game.txt", "resource/csgo_english.txt"], decompile=False)
         if not glob.glob(os.path.join(self.raw, "gloves/paints/*.vcompmat")):
